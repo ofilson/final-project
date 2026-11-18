@@ -1,0 +1,16 @@
+# Data science
+numpy
+pandas
+scikit-learn
+matplotlib
+pyarrow          # parquet support, faster CSV/IO in pandas
+openpyxl         # read/write Excel files
+
+# API and CSV work
+requests
+httpx
+python-dotenv    # load API keys from a .env file
+
+# Web scraping (safe to delete if you don't need it)
+beautifulsoup4
+lxml

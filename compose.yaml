@@ -1,0 +1,10 @@
+services:
+  app:
+    build: .
+    volumes:
+      - .:/app
+    env_file:
+      - path: .env
+        required: false
+    stdin_open: true
+    tty: true

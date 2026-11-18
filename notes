@@ -1,0 +1,9 @@
+# To Start Docker Container
+docker compose run --rm app
+
+# To add a package
+- add to requirements.txt
+docker compose build
+
+# API keys
+put in a .env file 
