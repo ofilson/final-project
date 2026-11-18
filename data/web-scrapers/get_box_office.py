@@ -26,7 +26,7 @@ from bs4 import BeautifulSoup, Tag
 logger = logging.getLogger(__name__)
 
 SITE_URL = "https://www.the-numbers.com"
-BASE_URL = "https://www.the-numbers.com/box-office-chart/weekly/2000/01/07"
+BASE_URL = "https://www.the-numbers.com/box-office-chart/weekend/2026/11/06"
 WEEK_URLS = [BASE_URL]  # weekly charts to scrape, one after another
 OUTPUT_PATH = Path(__file__).parent / "box_office.csv"
 CACHE_DIR = Path(__file__).parent / "cache"  # cleared after every week
@@ -37,7 +37,6 @@ TIMEOUT_SECONDS = 10
 # Label on the movie page -> column name in the CSV.
 # Matching ignores case, extra spaces, &nbsp; and a trailing colon.
 DETAIL_FIELDS = {
-    "Opening Weekend": "opening_weekend",
     "Legs": "legs",
     "Production Budget": "production_budget",
     "Theater counts": "theater_counts",
@@ -63,7 +62,7 @@ FIELDNAMES = [
     "movie_key",
     "chart_date",
     "movie_name",
-    "opening_week",
+    "opening_weekend",
     "detail_url",
     *DETAIL_FIELDS.values(),
 ]
@@ -96,8 +95,8 @@ def fetch_page(url: str) -> BeautifulSoup:
 
 
 def get_chart_date(url: str) -> str:
-    """Turn '.../weekly/2000/01/07' into '2000-01-07'."""
-    match = re.search(r"/weekly/(\d{4})/(\d{2})/(\d{2})", url)
+    """Turn '.../weekend/2000/01/07' into '2000-01-07'."""
+    match = re.search(r"/weekend/(\d{4})/(\d{2})/(\d{2})", url)
     if not match:
         raise ValueError(f"Could not find a date in {url}")
     return "-".join(match.groups())
@@ -135,7 +134,7 @@ def parse_row(cells: list[Tag], chart_date: str) -> dict | None:
         "movie_key": urlparse(href).path.rstrip("/").split("/")[-1],
         "chart_date": chart_date,
         "movie_name": link.get_text(strip=True),
-        "opening_week": cells[3].get_text(strip=True),
+        "opening_weekend": cells[3].get_text(strip=True),
         "detail_url": urljoin(SITE_URL, href),
     }
 
