@@ -35,13 +35,13 @@ REQUEST_DELAY_SECONDS = 1.0  # pause between requests to be polite to the server
 TIMEOUT_SECONDS = 10
 
 # Label on the movie page -> column name in the CSV.
-# TODO: confirm these labels against a real movie page.
+# Matching ignores case, extra spaces, &nbsp; and a trailing colon.
 DETAIL_FIELDS = {
     "Opening Weekend": "opening_weekend",
     "Legs": "legs",
     "Production Budget": "production_budget",
     "Theater counts": "theater_counts",
-    "Infl. Adh. Dom. BO": "inflation_adjusted_domestic_box_office",
+    "Infl. Adj. Dom. BO": "inflation_adjusted_domestic_box_office",
     "MPA Rating": "rating",
     "Running Time": "running_time",
     "Franchise": "franchise",
@@ -143,20 +143,46 @@ def parse_row(cells: list[Tag], chart_date: str) -> dict | None:
 # ---------------------------------------------------------------------------
 # Pass 2: movie pages
 # ---------------------------------------------------------------------------
-def parse_movie_details(soup: BeautifulSoup) -> dict:
-    """Read labelled values (e.g. "Genre:") from a movie page's summary.
+def normalize_label(text: str) -> str:
+    """Make a label comparable: "MPA&nbsp;Rating:" -> "mpa rating".
 
-    TODO: confirm the HTML layout. This assumes each label is a <b> inside a
-    <td>, and the value is in the next <td>.
+    str.split() also splits on non-breaking spaces (&nbsp;), which the site
+    uses inside some labels.
+    """
+    return " ".join(text.split()).rstrip(":").strip().lower()
+
+
+LABEL_LOOKUP = {normalize_label(label): column for label, column in DETAIL_FIELDS.items()}
+LIST_SEPARATOR = " | "  # joins values that the page puts on separate lines
+
+
+def cell_value(cell: Tag) -> str:
+    """Return a cell's text, joining separate lines with LIST_SEPARATOR.
+
+    Values like "Domestic Releases" can hold several entries split by <br>.
+    Comma-separated lists are left as they are.
+    """
+    for br in cell.find_all("br"):
+        br.replace_with("\n")
+    lines = (" ".join(line.split()) for line in cell.get_text().split("\n"))
+    return LIST_SEPARATOR.join(line for line in lines if line)
+
+
+def parse_movie_details(soup: BeautifulSoup) -> dict:
+    """Read labelled values (e.g. "Genre:") from a movie page's Summary tab.
+
+    Each label is a <b> inside a <td>, and its value is in the next <td>.
+    Labels that aren't on the page stay as empty strings.
     """
     details = {column: "" for column in DETAIL_FIELDS.values()}
+    # The page repeats the summary for mobile, so only read the desktop tab.
     container = soup.find(id="summary") or soup
     for label_tag in container.find_all("b"):
-        column = DETAIL_FIELDS.get(label_tag.get_text(strip=True).rstrip(":").strip())
+        column = LABEL_LOOKUP.get(normalize_label(label_tag.get_text()))
         label_cell = label_tag.find_parent("td")
         value_cell = label_cell.find_next_sibling("td") if label_cell else None
         if column and value_cell:
-            details[column] = value_cell.get_text(" ", strip=True)
+            details[column] = cell_value(value_cell)
     return details
 
 
