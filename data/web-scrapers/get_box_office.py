@@ -1,11 +1,14 @@
 """Scrape box office data and save it to a CSV file.
 
-Works in two passes for each weekly chart:
+Walks backwards through the weekend charts, one weekend at a time, and for
+each weekend works in two passes:
     1. Read the chart and collect the "(new)" releases, including each movie's link.
     2. Visit each movie's page and add its details (budget, rating, genre, ...).
 
-Pages are cached on disk while a week is being scraped, and the cache is
-cleared once the week is finished.
+Pages are cached on disk while a weekend is being scraped, and the cache is
+cleared once the weekend is finished. Rows are saved after every weekend, and
+weekends already in the CSV are skipped, so the script can be stopped and
+rerun.
 
 Usage:
     python data/web-scrapers/get_box_office.py
@@ -14,9 +17,9 @@ Usage:
 import csv
 import hashlib
 import logging
-import re
 import shutil
 import time
+from datetime import date, timedelta
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
 
@@ -26,10 +29,17 @@ from bs4 import BeautifulSoup, Tag
 logger = logging.getLogger(__name__)
 
 SITE_URL = "https://www.the-numbers.com"
-BASE_URL = "https://www.the-numbers.com/box-office-chart/weekend/2026/11/06"
-WEEK_URLS = [BASE_URL]  # weekly charts to scrape, one after another
+WEEKEND_URL = SITE_URL + "/box-office-chart/weekend/{day:%Y}/{day:%m}/{day:%d}"
+
+# The scrape starts at START_DATE and walks back one weekend at a time.
+START_DATE = date(2026, 11, 6)  # must be a Friday (weekend charts are dated by Friday)
+# It stops when it reaches this year, so weekends in STOP_YEAR are NOT scraped.
+# 1999 -> the last weekend scraped is 2000-01-07. Use 2025 to test on 2026 only.
+STOP_YEAR = 1999
+
+MAX_CONSECUTIVE_FAILURES = 5  # stop instead of hammering the site if it keeps failing
 OUTPUT_PATH = Path(__file__).parent / "box_office.csv"
-CACHE_DIR = Path(__file__).parent / "cache"  # cleared after every week
+CACHE_DIR = Path(__file__).parent / "cache"  # cleared after every weekend
 HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; final-project-scraper/0.1)"}
 REQUEST_DELAY_SECONDS = 1.0  # pause between requests to be polite to the server
 TIMEOUT_SECONDS = 10
@@ -61,6 +71,7 @@ DETAIL_FIELDS = {
 FIELDNAMES = [
     "movie_key",
     "chart_date",
+    "scraped_at",  # when the row was scraped; legs, theater counts etc. keep changing
     "movie_name",
     "opening_weekend",
     "detail_url",
@@ -94,19 +105,21 @@ def fetch_page(url: str) -> BeautifulSoup:
     return BeautifulSoup(html, "lxml")
 
 
-def get_chart_date(url: str) -> str:
-    """Turn '.../weekend/2000/01/07' into '2000-01-07'."""
-    match = re.search(r"/weekend/(\d{4})/(\d{2})/(\d{2})", url)
-    if not match:
-        raise ValueError(f"Could not find a date in {url}")
-    return "-".join(match.groups())
+def weekend_dates(start: date, stop_year: int):
+    """Yield weekend (Friday) dates, newest first, until the year reaches stop_year."""
+    if start.weekday() != 4:
+        raise ValueError(f"{start} is not a Friday; weekend charts are dated by Friday")
+    day = start
+    while day.year > stop_year:
+        yield day
+        day -= timedelta(days=7)  # the previous weekend's chart
 
 
 # ---------------------------------------------------------------------------
-# Pass 1: weekly chart
+# Pass 1: weekend chart
 # ---------------------------------------------------------------------------
 def parse_box_office(soup: BeautifulSoup, chart_date: str) -> list[dict]:
-    """Extract the "(new)" releases from a weekly chart."""
+    """Extract the "(new)" releases from a weekend chart."""
     rows = []
     for tr in soup.select("table tr"):
         cells = tr.find_all("td")
@@ -185,12 +198,23 @@ def parse_movie_details(soup: BeautifulSoup) -> dict:
     return details
 
 
+def is_not_found(error: requests.RequestException) -> bool:
+    """True if the error is an HTTP 404."""
+    return error.response is not None and error.response.status_code == 404
+
+
 def enrich_row(row: dict) -> dict:
-    """Add the movie page details to a row."""
+    """Add the movie page details to a row.
+
+    A missing page (404) leaves the details blank. Any other failure is raised,
+    so the weekend isn't saved with blank rows and is retried on the next run.
+    """
     try:
         soup = fetch_page(row["detail_url"])
-    except requests.RequestException as error:
-        logger.warning("Could not fetch %s: %s", row["detail_url"], error)
+    except requests.HTTPError as error:
+        if not is_not_found(error):
+            raise
+        logger.warning("Movie page not found: %s", row["detail_url"])
         row.update({column: "" for column in DETAIL_FIELDS.values()})
         return row
 
@@ -204,21 +228,30 @@ def enrich_row(row: dict) -> dict:
 # ---------------------------------------------------------------------------
 # Putting it together
 # ---------------------------------------------------------------------------
-def scrape_week(url: str, seen: set[tuple[str, str]]) -> list[dict]:
-    """Scrape one weekly chart and its movie pages, then clear the cache."""
-    chart_date = get_chart_date(url)
+def scrape_week(day: date, seen: set[tuple[str, str]]) -> list[dict]:
+    """Scrape one weekend chart and its movie pages, then clear the cache."""
+    chart_date = day.isoformat()
+    try:
+        chart = fetch_page(WEEKEND_URL.format(day=day))
+    except requests.HTTPError as error:
+        if not is_not_found(error):
+            raise
+        logger.warning("%s: no chart found, skipping", chart_date)
+        return []
+
     rows = []
-    for row in parse_box_office(fetch_page(url), chart_date):
+    for row in parse_box_office(chart, chart_date):
         key = (row["movie_key"], row["chart_date"])
         if key in seen:
             continue
         seen.add(key)
+        row["scraped_at"] = date.today().isoformat()
         rows.append(row)
 
     for row in rows:  # pass 2
         enrich_row(row)
 
-    clear_cache()  # only reached if the week finished, so a crash keeps its cache
+    clear_cache()  # only reached if the weekend finished, so a failure keeps its cache
     logger.info("%s: %d new releases", chart_date, len(rows))
     return rows
 
@@ -228,7 +261,13 @@ def load_seen(path: Path) -> set[tuple[str, str]]:
     if not path.exists():
         return set()
     with path.open(newline="", encoding="utf-8") as f:
-        return {(row["movie_key"], row["chart_date"]) for row in csv.DictReader(f)}
+        reader = csv.DictReader(f)
+        if reader.fieldnames and reader.fieldnames != FIELDNAMES:
+            raise ValueError(
+                f"{path} has different columns than this script writes. "
+                "Delete or move it before running."
+            )
+        return {(row["movie_key"], row["chart_date"]) for row in reader}
 
 
 def save_to_csv(rows: list[dict], path: Path) -> None:
@@ -248,8 +287,29 @@ def save_to_csv(rows: list[dict], path: Path) -> None:
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
     seen = load_seen(OUTPUT_PATH)
-    for url in WEEK_URLS:
-        save_to_csv(scrape_week(url, seen), OUTPUT_PATH)  # save after every week
+    done_dates = {chart_date for _, chart_date in seen}  # weekends saved by an earlier run
+    failed = []
+    consecutive_failures = 0
+
+    for day in weekend_dates(START_DATE, STOP_YEAR):
+        if day.isoformat() in done_dates:
+            continue
+        try:
+            rows = scrape_week(day, seen)
+        except requests.RequestException as error:
+            # Rows are only saved once a whole weekend succeeds, so rerunning retries it.
+            logger.error("%s: failed (%s)", day, error)
+            failed.append(day.isoformat())
+            consecutive_failures += 1
+            if consecutive_failures >= MAX_CONSECUTIVE_FAILURES:
+                logger.error("Stopping after %d failures in a row.", consecutive_failures)
+                break
+            continue
+        consecutive_failures = 0
+        save_to_csv(rows, OUTPUT_PATH)  # save after every weekend
+
+    if failed:
+        logger.warning("Weekends to retry (just rerun the script): %s", ", ".join(failed))
 
 
 if __name__ == "__main__":
