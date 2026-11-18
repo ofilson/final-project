@@ -37,14 +37,26 @@ TIMEOUT_SECONDS = 10
 # Label on the movie page -> column name in the CSV.
 # TODO: confirm these labels against a real movie page.
 DETAIL_FIELDS = {
+    "Opening Weekend": "opening_weekend",
+    "Legs": "legs",
     "Production Budget": "production_budget",
-    "MPAA Rating": "rating",
+    "Theater counts": "theater_counts",
+    "Infl. Adh. Dom. BO": "inflation_adjusted_domestic_box_office",
+    "MPA Rating": "rating",
     "Running Time": "running_time",
     "Franchise": "franchise",
+    "Cast, crew, or production detail": "production_detail",
+    "Geographical setting": "geographical_setting",
+    "Social setting": "social_setting",
+    "Subgenre": "subgenre",
+    "Time period setting": "time_period_setting",
     "Source": "source",
     "Genre": "genre",
     "Production Method": "production_method",
     "Creative Type": "creative_type",
+    "Production/Financing Companies": "production_companies",
+    "Production Countries": "production_countries",
+    "Languages": "languages",
 }
 
 FIELDNAMES = [
