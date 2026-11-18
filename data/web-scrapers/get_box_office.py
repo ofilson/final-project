@@ -1,7 +1,7 @@
 """Scrape box office data and save it to a CSV file.
 
-Walks backwards through the weekend charts, one weekend at a time, and for
-each weekend works in two passes:
+Walks backwards through the weekend charts by following each chart's link to
+the previous weekend, and for each weekend works in two passes:
     1. Read the chart and collect the "(new)" releases, including each movie's link.
     2. Visit each movie's page and add its details (budget, rating, genre, ...).
 
@@ -17,9 +17,10 @@ Usage:
 import csv
 import hashlib
 import logging
+import re
 import shutil
 import time
-from datetime import date, timedelta
+from datetime import date
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
 
@@ -29,12 +30,11 @@ from bs4 import BeautifulSoup, Tag
 logger = logging.getLogger(__name__)
 
 SITE_URL = "https://www.the-numbers.com"
-WEEKEND_URL = SITE_URL + "/box-office-chart/weekend/{day:%Y}/{day:%m}/{day:%d}"
 
-# The scrape starts at START_DATE and walks back one weekend at a time.
-START_DATE = date(2026, 11, 6)  # must be a Friday (weekend charts are dated by Friday)
-# It stops when it reaches this year, so weekends in STOP_YEAR are NOT scraped.
-# 1999 -> the last weekend scraped is 2000-01-07. Use 2025 to test on 2026 only.
+# The scrape starts at START_URL and follows each chart's "previous weekend" link.
+START_URL = SITE_URL + "/box-office-chart/weekend/2026/11/06"
+# It stops when it reaches this year, so charts in STOP_YEAR are NOT scraped.
+# Use 2025 to test on 2026 only.
 STOP_YEAR = 1999
 
 MAX_CONSECUTIVE_FAILURES = 5  # stop instead of hammering the site if it keeps failing
@@ -105,14 +105,22 @@ def fetch_page(url: str) -> BeautifulSoup:
     return BeautifulSoup(html, "lxml")
 
 
-def weekend_dates(start: date, stop_year: int):
-    """Yield weekend (Friday) dates, newest first, until the year reaches stop_year."""
-    if start.weekday() != 4:
-        raise ValueError(f"{start} is not a Friday; weekend charts are dated by Friday")
-    day = start
-    while day.year > stop_year:
-        yield day
-        day -= timedelta(days=7)  # the previous weekend's chart
+def get_chart_date(url: str) -> str:
+    """Turn '.../weekend/2000/01/07' into '2000-01-07'."""
+    match = re.search(r"/weekend/(\d{4})/(\d{2})/(\d{2})", url)
+    if not match:
+        raise ValueError(f"Could not find a date in {url}")
+    return "-".join(match.groups())
+
+
+def get_previous_url(chart: BeautifulSoup) -> str | None:
+    """Return the link to the previous weekend's chart, or None if there isn't one.
+
+    The chart page shows "<- Oct 30, 2026" on the left, only when an earlier
+    chart exists.
+    """
+    link = chart.select_one("div.justify-content-start a[href*='/box-office-chart/weekend/']")
+    return urljoin(SITE_URL, link["href"]) if link else None
 
 
 # ---------------------------------------------------------------------------
@@ -228,17 +236,8 @@ def enrich_row(row: dict) -> dict:
 # ---------------------------------------------------------------------------
 # Putting it together
 # ---------------------------------------------------------------------------
-def scrape_week(day: date, seen: set[tuple[str, str]]) -> list[dict]:
-    """Scrape one weekend chart and its movie pages, then clear the cache."""
-    chart_date = day.isoformat()
-    try:
-        chart = fetch_page(WEEKEND_URL.format(day=day))
-    except requests.HTTPError as error:
-        if not is_not_found(error):
-            raise
-        logger.warning("%s: no chart found, skipping", chart_date)
-        return []
-
+def scrape_week(chart: BeautifulSoup, chart_date: str, seen: set[tuple[str, str]]) -> list[dict]:
+    """Scrape one weekend's new releases and their movie pages, then clear the cache."""
     rows = []
     for row in parse_box_office(chart, chart_date):
         key = (row["movie_key"], row["chart_date"])
@@ -261,13 +260,7 @@ def load_seen(path: Path) -> set[tuple[str, str]]:
     if not path.exists():
         return set()
     with path.open(newline="", encoding="utf-8") as f:
-        reader = csv.DictReader(f)
-        if reader.fieldnames and reader.fieldnames != FIELDNAMES:
-            raise ValueError(
-                f"{path} has different columns than this script writes. "
-                "Delete or move it before running."
-            )
-        return {(row["movie_key"], row["chart_date"]) for row in reader}
+        return {(row["movie_key"], row["chart_date"]) for row in csv.DictReader(f)}
 
 
 def save_to_csv(rows: list[dict], path: Path) -> None:
@@ -290,23 +283,37 @@ def main() -> None:
     done_dates = {chart_date for _, chart_date in seen}  # weekends saved by an earlier run
     failed = []
     consecutive_failures = 0
+    chart_url = None
+    next_url = START_URL
 
-    for day in weekend_dates(START_DATE, STOP_YEAR):
-        if day.isoformat() in done_dates:
-            continue
-        try:
-            rows = scrape_week(day, seen)
-        except requests.RequestException as error:
-            # Rows are only saved once a whole weekend succeeds, so rerunning retries it.
-            logger.error("%s: failed (%s)", day, error)
-            failed.append(day.isoformat())
-            consecutive_failures += 1
-            if consecutive_failures >= MAX_CONSECUTIVE_FAILURES:
-                logger.error("Stopping after %d failures in a row.", consecutive_failures)
-                break
-            continue
-        consecutive_failures = 0
-        save_to_csv(rows, OUTPUT_PATH)  # save after every weekend
+    try:
+        while next_url and int(get_chart_date(next_url)[:4]) > STOP_YEAR:
+            chart_url = next_url
+            chart_date = get_chart_date(chart_url)
+            chart = fetch_page(chart_url)
+            next_url = get_previous_url(chart)  # read first, so a failed weekend doesn't end the walk
+            if next_url is None:
+                logger.info("%s has no earlier chart, so it is the last weekend.", chart_date)
+
+            if chart_date in done_dates:
+                clear_cache()
+                continue
+            try:
+                rows = scrape_week(chart, chart_date, seen)
+            except requests.RequestException as error:
+                # Rows are only saved once a whole weekend succeeds, so rerunning retries it.
+                logger.error("%s: failed (%s)", chart_date, error)
+                failed.append(chart_date)
+                consecutive_failures += 1
+                if consecutive_failures >= MAX_CONSECUTIVE_FAILURES:
+                    logger.error("Stopping after %d failures in a row.", consecutive_failures)
+                    break
+                continue
+            consecutive_failures = 0
+            save_to_csv(rows, OUTPUT_PATH)  # save after every weekend
+    except requests.RequestException as error:
+        # Without the chart there is no link to the previous weekend, so the walk ends here.
+        logger.error("Could not load the chart %s (%s). Rerun to resume.", chart_url, error)
 
     if failed:
         logger.warning("Weekends to retry (just rerun the script): %s", ", ".join(failed))
