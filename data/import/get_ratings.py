@@ -4,8 +4,10 @@ Reads the box office CSV (INPUT_PATH) and looks up every movie whose
 inflation-adjusted domestic box office is at least MIN_BOX_OFFICE. Files:
     RATINGS_PATH     one row per matched movie: its key, name and year, then what
                      OMDb returned (ratings, awards, ...).
-    MOVIE_DATA_PATH  the box office rows of the matched movies, plus the OMDb
-                     columns the box office file doesn't already have.
+    MOVIE_DATA_PATH  the box office rows of the matched movies, plus every
+                     OMDb column from the ratings file. Nothing is merged or
+                     filled in, so duplicate-looking columns (e.g. rating and
+                     omdb_rated) are left for later cleaning.
     SKIPPED_PATH     movies that need a human look (see below). You edit this.
     NOT_FOUND_PATH   movies given up on, so they aren't looked up again. The
                      script maintains this; delete a row to try that movie again.
@@ -73,12 +75,13 @@ REASON_NOT_FOUND = "not_found"
 REASON_SUSPICIOUS = "suspicious"
 REASON_WRONG_MATCH = "wrong_match"  # a suspicious match you set keep = FALSE on
 
-# Columns that identify a movie in ratings.csv. Not carried into movie_data.csv
-# (the box office file already has the key, date and name).
-IDENTITY_COLUMNS = ["movie_key", "chart_date", "movie_name", "year"]
+# Columns that identify a movie in ratings.csv. movie_data.csv already has these
+# from the box office file, so they aren't added to it again.
+IDENTITY_COLUMNS = ["movie_key", "chart_date", "movie_name"]
 
-# Columns that exist only in OMDb. They go into movie_data.csv as they are.
-OMDB_ONLY_COLUMNS = [
+# Columns built from OMDb's response.
+OMDB_COLUMNS = [
+    "year",
     "released",
     "imdb_id",
     "imdb_rating",
@@ -87,20 +90,19 @@ OMDB_ONLY_COLUMNS = [
     "awards",
 ]
 
-# OMDb fields that box office already has under a similar name. Box office wins
-# in movie_data.csv; the OMDb value is only used to fill a blank. They are kept
-# in ratings.csv (with an omdb_ prefix) so a fill-in survives between runs.
-# ratings.csv column -> (OMDb field, movie_data.csv column)
-FILL_COLUMNS = {
-    "omdb_rated": ("Rated", "rating"),
-    "omdb_runtime": ("Runtime", "running_time"),
-    "omdb_genre": ("Genre", "genre"),
-    "omdb_country": ("Country", "production_countries"),
-    "omdb_language": ("Language", "languages"),
-    "omdb_production": ("Production", "production_companies"),
+# OMDb fields kept as they are. The omdb_ prefix marks them as OMDb's version of
+# something the box office file may also have (rating, runtime, genre, ...).
+# ratings.csv column -> OMDb field
+OMDB_FIELD_COLUMNS = {
+    "omdb_rated": "Rated",
+    "omdb_runtime": "Runtime",
+    "omdb_genre": "Genre",
+    "omdb_country": "Country",
+    "omdb_language": "Language",
+    "omdb_production": "Production",
 }
 
-RATINGS_FIELDNAMES = [*IDENTITY_COLUMNS, *OMDB_ONLY_COLUMNS, *FILL_COLUMNS]
+RATINGS_FIELDNAMES = [*IDENTITY_COLUMNS, *OMDB_COLUMNS, *OMDB_FIELD_COLUMNS]
 SKIPPED_FIELDNAMES = [
     "movie_name", "year", "movie_key", "chart_date", "box_office",
     "reason", "detail", "imdb_id", "keep", "note",
@@ -260,7 +262,7 @@ def make_ratings_row(box: dict, data: dict) -> dict:
         "rotten_tomatoes": first_number(by_source.get("Rotten Tomatoes", "")),
         "awards": clean(data.get("Awards")),
     }
-    for column, (omdb_field, _) in FILL_COLUMNS.items():
+    for column, omdb_field in OMDB_FIELD_COLUMNS.items():
         row[column] = clean(data.get(omdb_field))
     return row
 
@@ -329,12 +331,6 @@ def read_optional(path: Path, required: list[str]) -> list[dict]:
     return rows
 
 
-def minutes(runtime: str) -> str:
-    """'136 min' -> '136 minutes', the format box office uses."""
-    match = re.fullmatch(r"(\d+)\s*min", runtime.strip())
-    return f"{match.group(1)} minutes" if match else runtime
-
-
 class Data:
     """Everything the script tracks, keyed by (movie_key, chart_date)."""
 
@@ -365,24 +361,15 @@ class Data:
         return sorted(rows, key=lambda row: self.order.get(row_key(row), len(self.order)))
 
     def movie_data(self) -> tuple[list[str], list[dict]]:
-        """Box office rows of matched movies, in box office order, plus OMDb's columns.
-        Box office values always win; OMDb only fills blanks."""
-        new_columns = [c for c in OMDB_ONLY_COLUMNS if c not in self.box_fields]
+        """Box office rows of matched movies, in box office order, with every
+        ratings.csv column the box office file doesn't already have."""
+        new_columns = [c for c in RATINGS_FIELDNAMES if c not in self.box_fields]
         rows = []
         for box in self.box_rows:
             rating = self.ratings.get(row_key(box))
             if rating is None:
                 continue
-            row = dict(box)
-            for column, (_, target) in FILL_COLUMNS.items():
-                value = rating.get(column, "")
-                if target == "running_time":
-                    value = minutes(value)
-                if target in self.box_fields and not row.get(target) and value:
-                    row[target] = value
-            for column in new_columns:
-                row[column] = rating.get(column, "")
-            rows.append(row)
+            rows.append({**box, **{column: rating.get(column, "") for column in new_columns}})
         return self.box_fields + new_columns, rows
 
     def save(self) -> None:
