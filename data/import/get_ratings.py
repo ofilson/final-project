@@ -1,27 +1,37 @@
 """Add OMDb ratings to the box office data, a day's worth of requests at a time.
 
-Reads the box office CSV (INPUT_PATH) and writes two files:
-    RATINGS_PATH    one row per box office row, in the same order: the movie's
-                    name and year, then what OMDb returned (ratings, awards, ...).
-    MOVIE_DATA_PATH the box office CSV plus the OMDb columns it doesn't already
-                    have (not the name and year). Movies not fetched yet have
-                    blank OMDb columns.
+Reads the box office CSV (INPUT_PATH) and looks up every movie whose
+inflation-adjusted domestic box office is at least MIN_BOX_OFFICE. Files:
+    RATINGS_PATH     one row per matched movie: its key, name and year, then what
+                     OMDb returned (ratings, awards, ...).
+    MOVIE_DATA_PATH  the box office rows of the matched movies, plus the OMDb
+                     columns the box office file doesn't already have.
+    SKIPPED_PATH     movies that need a human look (see below). You edit this.
+    NOT_FOUND_PATH   movies given up on, so they aren't looked up again. The
+                     script maintains this; delete a row to try that movie again.
+Both CSVs are rebuilt in box office order on every save, so a movie added or
+removed later always lands in the right place.
 
-OMDb's free tier allows 1000 requests a day, so the script is built to be
-stopped and continued on later days:
-    * The ratings file is the progress record. A row with a blank `status` has not
-      been looked up yet, so every run continues with the first of those.
-    * The script stops cleanly when OMDb says its daily limit is reached or
-      when any error occurs. It prints how many movies are done and where the
-      next run will start. It does not count requests against a budget; just
-      rerun it the next day.
-    * Both files are saved every few movies and again on exit, including Ctrl-C.
+OMDb's free tier allows 1000 requests a day. The script just runs until OMDb
+says the limit is reached (or an error occurs), saves, and tells you where it
+got to. Rerun it the next day to continue; anything already in one of the
+files above is not looked up again.
 
-Each lookup can take several requests: if a title isn't found, shorter titles
-(e.g. "Ramayana: Rise of a Legend" -> "Ramayana") and neighbouring years are
-tried, up to MAX_ATTEMPTS requests per movie, so one movie can use several of
-the day's requests. A movie where every attempt says "not found" is marked `not_found` and
-isn't retried unless RETRY_NOT_FOUND is True.
+If a title isn't found, shorter titles (e.g. "Ramayana: Rise of a Legend" ->
+"Ramayana") and neighbouring years are tried, up to MAX_ATTEMPTS requests.
+
+Reviewing SKIPPED_PATH
+    A run writes two kinds of rows there:
+      not_found   No match. Fill in imdb_id (a "tt..." ID or an IMDb URL) to
+                  include the movie, or leave it blank to give up on it.
+      suspicious  A match whose release date doesn't fit (more than
+                  SUSPICIOUS_DAYS after the chart date, or far from its year).
+                  It is kept in the CSVs by default (keep = TRUE). Set keep to
+                  FALSE to remove it, or fill in imdb_id to replace it.
+    At the start of the next run the script applies your edits (an ID costs one
+    request) and empties the file, apart from IDs OMDb rejected, which stay
+    with a note. Rows with no ID that would be given up on are listed first and
+    you are asked to confirm, so a rerun without reviewing can't drop them.
 
 Usage (from the repo root), after adjusting the settings below:
     python data/import/get_ratings.py
@@ -34,6 +44,7 @@ import os
 import re
 import sys
 import time
+from datetime import date, datetime
 from pathlib import Path
 
 import requests
@@ -45,19 +56,26 @@ DATA_DIR = Path(__file__).resolve().parent.parent
 INPUT_PATH = DATA_DIR / "box_office.csv"  # or DATA_DIR / "sample_box_office.csv"
 RATINGS_PATH = DATA_DIR / "ratings.csv"  # e.g. DATA_DIR / "sample_ratings.csv"
 MOVIE_DATA_PATH = DATA_DIR / "movie_data.csv"  # e.g. DATA_DIR / "sample_movie_data.csv"
+SKIPPED_PATH = DATA_DIR / "skipped.csv"  # e.g. DATA_DIR / "sample_skipped.csv"
+NOT_FOUND_PATH = DATA_DIR / "not-found.csv"  # e.g. DATA_DIR / "sample_not-found.csv"
+MIN_BOX_OFFICE = 500_000  # movies below this inflation-adjusted domestic total aren't looked up
+SUSPICIOUS_DAYS = 200  # flag a match released more than this many days after its chart date
 MAX_ATTEMPTS = 5  # most requests spent on one movie before calling it not found
-RETRY_NOT_FOUND = False  # True: look up movies marked not_found again
 # ------------------------------------------------------------------------------
 
 OMDB_URL = "https://www.omdbapi.com/"
 TIMEOUT_SECONDS = 10
 SAVE_EVERY = 25  # movies between saves (a save also happens on exit)
 
-STATUS_OK = "ok"
-STATUS_NOT_FOUND = "not_found"
+BOX_OFFICE_COLUMN = "inflation_adjusted_domestic_box_office"
 
-# Identify each row in ratings.csv. Not carried into movie_data.csv.
-IDENTITY_COLUMNS = ["movie_name", "year"]
+REASON_NOT_FOUND = "not_found"
+REASON_SUSPICIOUS = "suspicious"
+REASON_WRONG_MATCH = "wrong_match"  # a suspicious match you set keep = FALSE on
+
+# Columns that identify a movie in ratings.csv. Not carried into movie_data.csv
+# (the box office file already has the key, date and name).
+IDENTITY_COLUMNS = ["movie_key", "chart_date", "movie_name", "year"]
 
 # Columns that exist only in OMDb. They go into movie_data.csv as they are.
 OMDB_ONLY_COLUMNS = [
@@ -82,7 +100,18 @@ FILL_COLUMNS = {
     "omdb_production": ("Production", "production_companies"),
 }
 
-RATINGS_FIELDNAMES = [*IDENTITY_COLUMNS, *OMDB_ONLY_COLUMNS, *FILL_COLUMNS, "status"]
+RATINGS_FIELDNAMES = [*IDENTITY_COLUMNS, *OMDB_ONLY_COLUMNS, *FILL_COLUMNS]
+SKIPPED_FIELDNAMES = [
+    "movie_name", "year", "movie_key", "chart_date", "box_office",
+    "reason", "detail", "imdb_id", "keep", "note",
+]
+NOT_FOUND_FIELDNAMES = ["movie_key", "chart_date", "movie_name", "reason"]
+
+Key = tuple[str, str]  # (movie_key, chart_date)
+
+
+def row_key(row: dict) -> Key:
+    return (row["movie_key"], row["chart_date"])
 
 
 # ---------------------------------------------------------------------------
@@ -111,14 +140,13 @@ class OmdbClient:
         """Hide the API key; request errors often include the full URL."""
         return text.replace(self.api_key, "***")
 
-    def lookup(self, title: str, year: int | None) -> dict | None:
-        """Return OMDb's data for a title, or None if OMDb doesn't know it."""
-        params = {"t": title, "apikey": self.api_key}
-        if year:
-            params["y"] = str(year)
+    def fetch(self, params: dict) -> dict | None:
+        """Return OMDb's data for a query, or None if OMDb doesn't know it."""
         self.requests_made += 1
         try:
-            response = self.session.get(OMDB_URL, params=params, timeout=TIMEOUT_SECONDS)
+            response = self.session.get(
+                OMDB_URL, params={**params, "apikey": self.api_key}, timeout=TIMEOUT_SECONDS
+            )
         except requests.RequestException as error:
             raise OmdbError(self.redact(f"request failed: {error}")) from None
         try:
@@ -129,11 +157,21 @@ class OmdbClient:
         if data.get("Response") == "True":
             return data
         message = str(data.get("Error", f"HTTP {response.status_code}"))
-        if "limit" in message.lower():  # "Request limit reached!"
+        lowered = message.lower()
+        if "limit" in lowered:  # "Request limit reached!"
             raise RequestLimitReached(message)
-        if "not found" in message.lower():  # "Movie not found!"
+        if "not found" in lowered or "incorrect imdb id" in lowered:
             return None
         raise OmdbError(message)  # e.g. "Invalid API key!"
+
+    def lookup(self, title: str, year: int | None) -> dict | None:
+        params = {"t": title}
+        if year:
+            params["y"] = str(year)
+        return self.fetch(params)
+
+    def lookup_id(self, imdb_id: str) -> dict | None:
+        return self.fetch({"i": imdb_id})
 
 
 def normalize_title(title: str) -> str:
@@ -172,6 +210,15 @@ def attempts_for(row: dict) -> list[tuple[str, int | None]]:
     return [(title, y) for y in years for title in titles]
 
 
+def find_movie(client: OmdbClient, row: dict) -> dict | None:
+    """Try the title/year fallbacks in turn; return OMDb's data or None if none matched."""
+    for title, year in attempts_for(row)[:MAX_ATTEMPTS]:
+        data = client.lookup(title, year)
+        if data is not None:
+            return data
+    return None
+
+
 def clean(value: str | None) -> str:
     """OMDb uses "N/A" for missing values."""
     value = (value or "").strip()
@@ -184,82 +231,102 @@ def first_number(text: str) -> str:
     return match.group(1) if match else ""
 
 
-def parse_omdb(data: dict) -> dict:
-    """Turn an OMDb response into a ratings.csv row."""
+def year_of(text: str | None) -> int | None:
+    """First four digits: '2025' and the series range '2025–' both give 2025."""
+    match = re.match(r"\s*(\d{4})", text or "")
+    return int(match.group(1)) if match else None
+
+
+def parse_release(text: str) -> date | None:
+    try:
+        return datetime.strptime(text, "%d %b %Y").date()
+    except ValueError:
+        return None
+
+
+def make_ratings_row(box: dict, data: dict) -> dict:
+    """Build a ratings.csv row from a box office row and an OMDb response."""
     by_source = {item.get("Source"): item.get("Value", "") for item in data.get("Ratings", [])}
+    year = year_of(data.get("Year")) or movie_year(box)
     row = {
-        "year": clean(data.get("Year")),  # OMDb's year; the caller falls back to ours if blank
+        "movie_key": box["movie_key"],
+        "chart_date": box["chart_date"],
+        "movie_name": box["movie_name"],
+        "year": year or "",
         "released": clean(data.get("Released")),
         "imdb_id": clean(data.get("imdbID")),
         "imdb_rating": clean(data.get("imdbRating")) or first_number(by_source.get("Internet Movie Database", "")),
         "metascore": clean(data.get("Metascore")) or first_number(by_source.get("Metacritic", "")),
         "rotten_tomatoes": first_number(by_source.get("Rotten Tomatoes", "")),
         "awards": clean(data.get("Awards")),
-        "status": STATUS_OK,
     }
     for column, (omdb_field, _) in FILL_COLUMNS.items():
         row[column] = clean(data.get(omdb_field))
     return row
 
 
-def find_movie(client: OmdbClient, row: dict, max_attempts: int) -> dict | None:
-    """Try the title/year fallbacks in turn; return OMDb's data or None if none matched."""
-    for title, year in attempts_for(row)[:max_attempts]:
-        data = client.lookup(title, year)
-        if data is not None:
-            return data
+def suspicious_reason(box: dict, data: dict) -> str | None:
+    """Why a match looks wrong, or None. Only automatic (title) matches are checked."""
+    released = parse_release(clean(data.get("Released")))
+    if released is None:
+        return None
+    days = (released - date.fromisoformat(box["chart_date"])).days
+    if days > SUSPICIOUS_DAYS:
+        return f"released {released}, {days} days after the chart date"
+    year = year_of(data.get("Year"))
+    if year and abs(released.year - year) > 1:
+        return f"released {released}, far from its year {year}"
     return None
+
+
+def money(text: str | None) -> int:
+    """'$50,778,654' -> 50778654; blank -> 0."""
+    digits = re.sub(r"\D", "", text or "")
+    return int(digits) if digits else 0
+
+
+def extract_imdb_id(text: str) -> str | None:
+    """Find the tt... ID in a bare ID or a pasted IMDb URL."""
+    match = re.search(r"tt\d+", text, re.IGNORECASE)
+    return match.group(0).lower() if match else None
 
 
 # ---------------------------------------------------------------------------
 # CSV files
 # ---------------------------------------------------------------------------
 def read_csv(path: Path) -> tuple[list[str], list[dict]]:
-    with path.open(newline="", encoding="utf-8") as f:
+    """Read a CSV; cells missing from short rows come back as empty strings."""
+    with path.open(newline="", encoding="utf-8-sig") as f:
         reader = csv.DictReader(f)
-        return list(reader.fieldnames or []), list(reader)
+        fieldnames = list(reader.fieldnames or [])
+        rows = [{name: (row.get(name) or "") for name in fieldnames} for row in reader]
+    return fieldnames, rows
 
 
 def write_csv(path: Path, fieldnames: list[str], rows: list[dict]) -> None:
     """Write through a temp file so an interrupted save can't corrupt the CSV."""
+    path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_name(path.name + ".tmp")
     with temp.open("w", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(f, fieldnames=fieldnames)
+        writer = csv.DictWriter(f, fieldnames=fieldnames, extrasaction="ignore")
         writer.writeheader()
         writer.writerows(rows)
     temp.replace(path)
 
 
-def blank_ratings_row(box_row: dict) -> dict:
-    """An unprocessed row: just the movie's name and the year we'd look it up under."""
-    row = {column: "" for column in RATINGS_FIELDNAMES}
-    row["movie_name"] = box_row["movie_name"]
-    row["year"] = movie_year(box_row) or ""
-    return row
-
-
-def load_ratings(path: Path, box_rows: list[dict]) -> list[dict]:
-    """Read ratings.csv, or start a new one with a row per box office row.
-
-    ratings.csv has no key column; its rows line up with the input rows, so the
-    row count and movie names are checked to catch a mismatched file.
-    """
+def read_optional(path: Path, required: list[str]) -> list[dict]:
+    """Rows of a CSV this script wrote earlier; [] if it doesn't exist yet."""
     if not path.exists():
-        return [blank_ratings_row(box) for box in box_rows]
-    _, rows = read_csv(path)
-    mismatch = len(rows) != len(box_rows) or next(
-        (i + 1 for i, (rating, box) in enumerate(zip(rows, box_rows)) if rating["movie_name"] != box["movie_name"]),
-        None,
-    )
-    if mismatch:
-        where = f"row {mismatch}" if mismatch is not True else f"{len(rows)} rows vs {len(box_rows)} in the input"
+        return []
+    fieldnames, rows = read_csv(path)
+    missing = [c for c in required if c not in fieldnames]
+    if missing and (rows or fieldnames):
         sys.exit(
-            f"{path} doesn't match INPUT_PATH ({where}). The ratings file is matched to "
-            "the input row by row, so they must come from the same file. Delete "
-            "the ratings and movie data files to start over, or point RATINGS_PATH "
-            "and MOVIE_DATA_PATH somewhere else for this input."
+            f"{path} has no {', '.join(missing)} column, so it comes from an older version of "
+            "this script. Delete it (and the other output files) to start over, or point "
+            "the output settings at new file names."
         )
-    return [{**blank_ratings_row(box), **row} for row, box in zip(rows, box_rows)]
+    return rows
 
 
 def minutes(runtime: str) -> str:
@@ -268,30 +335,155 @@ def minutes(runtime: str) -> str:
     return f"{match.group(1)} minutes" if match else runtime
 
 
-def build_movie_data(box_fields: list[str], box_rows: list[dict], ratings: list[dict]):
-    """Combine box office and ratings rows. Box office values always win;
-    OMDb only fills blanks and adds the columns box office lacks."""
-    new_columns = [c for c in OMDB_ONLY_COLUMNS if c not in box_fields]
-    fieldnames = box_fields + new_columns
-    rows = []
-    for box, rating in zip(box_rows, ratings):
-        row = dict(box)
-        for column, (_, target) in FILL_COLUMNS.items():
-            value = rating[column]
-            if target == "running_time":
-                value = minutes(value)
-            if target in box_fields and not row.get(target) and value:
-                row[target] = value
-        for column in new_columns:
-            row[column] = rating[column]
-        rows.append(row)
-    return fieldnames, rows
+class Data:
+    """Everything the script tracks, keyed by (movie_key, chart_date)."""
+
+    def __init__(self, box_fields: list[str], box_rows: list[dict]):
+        self.box_fields = box_fields
+        self.box_rows = box_rows
+        self.box_by_key = {row_key(row): row for row in box_rows}
+        self.order = {key: i for i, key in enumerate(self.box_by_key)}
+        self.ratings: dict[Key, dict] = {}
+        self.not_found: dict[Key, dict] = {}
+        self.skipped: list[dict] = []
+
+    def load(self) -> None:
+        for row in read_optional(RATINGS_PATH, ["movie_key", "chart_date"]):
+            self.ratings[row_key(row)] = row
+        for row in read_optional(NOT_FOUND_PATH, ["movie_key", "chart_date"]):
+            self.not_found[row_key(row)] = row
+        self.skipped = read_optional(SKIPPED_PATH, ["movie_key", "chart_date"])
+        stray = [k for k in (*self.ratings, *self.not_found, *map(row_key, self.skipped)) if k not in self.box_by_key]
+        if stray:
+            print(f"WARNING: {len(stray)} movie(s) in the output files aren't in {INPUT_PATH.name}; "
+                  "is INPUT_PATH the file these were made from?")
+
+    def known_keys(self) -> set[Key]:
+        return {*self.ratings, *self.not_found, *map(row_key, self.skipped)}
+
+    def in_box_order(self, rows) -> list[dict]:
+        return sorted(rows, key=lambda row: self.order.get(row_key(row), len(self.order)))
+
+    def movie_data(self) -> tuple[list[str], list[dict]]:
+        """Box office rows of matched movies, in box office order, plus OMDb's columns.
+        Box office values always win; OMDb only fills blanks."""
+        new_columns = [c for c in OMDB_ONLY_COLUMNS if c not in self.box_fields]
+        rows = []
+        for box in self.box_rows:
+            rating = self.ratings.get(row_key(box))
+            if rating is None:
+                continue
+            row = dict(box)
+            for column, (_, target) in FILL_COLUMNS.items():
+                value = rating.get(column, "")
+                if target == "running_time":
+                    value = minutes(value)
+                if target in self.box_fields and not row.get(target) and value:
+                    row[target] = value
+            for column in new_columns:
+                row[column] = rating.get(column, "")
+            rows.append(row)
+        return self.box_fields + new_columns, rows
+
+    def save(self) -> None:
+        write_csv(RATINGS_PATH, RATINGS_FIELDNAMES, self.in_box_order(self.ratings.values()))
+        fieldnames, rows = self.movie_data()
+        write_csv(MOVIE_DATA_PATH, fieldnames, rows)
+        write_csv(SKIPPED_PATH, SKIPPED_FIELDNAMES, self.in_box_order(self.skipped))
+        write_csv(NOT_FOUND_PATH, NOT_FOUND_FIELDNAMES, self.in_box_order(self.not_found.values()))
 
 
-def save(box_fields, box_rows, ratings) -> None:
-    write_csv(RATINGS_PATH, RATINGS_FIELDNAMES, ratings)
-    fieldnames, rows = build_movie_data(box_fields, box_rows, ratings)
-    write_csv(MOVIE_DATA_PATH, fieldnames, rows)
+def skipped_row(box: dict, reason: str, detail: str) -> dict:
+    return {
+        "movie_name": box["movie_name"],
+        "year": movie_year(box) or "",
+        "movie_key": box["movie_key"],
+        "chart_date": box["chart_date"],
+        "box_office": box.get(BOX_OFFICE_COLUMN, ""),
+        "reason": reason,
+        "detail": detail,
+        "imdb_id": "",
+        "keep": "TRUE" if reason == REASON_SUSPICIOUS else "",
+        "note": "",
+    }
+
+
+def not_found_row(row: dict, reason: str) -> dict:
+    return {
+        "movie_key": row["movie_key"],
+        "chart_date": row["chart_date"],
+        "movie_name": row["movie_name"],
+        "reason": reason,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Reviewing skipped.csv
+# ---------------------------------------------------------------------------
+def wants_keep(row: dict) -> bool:
+    """keep column: anything but FALSE/NO/0 (including blank) means keep."""
+    return row.get("keep", "").strip().lower() not in ("false", "f", "no", "n", "0")
+
+
+def rows_to_give_up(skipped: list[dict]) -> list[dict]:
+    """not_found rows with no imdb_id: reviewing them means giving up on them."""
+    return [r for r in skipped if r["reason"] == REASON_NOT_FOUND and not r["imdb_id"].strip()]
+
+
+def confirm_give_up(rows: list[dict]) -> None:
+    """Ask before dropping unreviewed rows for good; exit without changing anything unless confirmed."""
+    print(f"{len(rows)} not-found movie(s) in {SKIPPED_PATH.name} have no imdb_id and will be")
+    print(f"given up on for good (they move to {NOT_FOUND_PATH.name}):")
+    for row in rows[:15]:
+        print(f"  - {row['movie_name']}")
+    if len(rows) > 15:
+        print(f"  ... and {len(rows) - 15} more")
+    try:
+        answer = input("Continue? [y/N] ")
+    except EOFError:
+        answer = ""
+    if answer.strip().lower() not in ("y", "yes"):
+        sys.exit("Nothing was changed. Fill in imdb_id for the movies you want, then rerun.")
+
+
+def review_skipped(data: Data, client: OmdbClient) -> None:
+    """Apply your edits to skipped.csv. Rows are resolved one at a time, so if a
+    request fails partway, the unresolved rows stay in the file for next run."""
+    if not data.skipped:
+        return
+    pending_ids = []
+    for row in data.skipped:
+        key = row_key(row)
+        if key not in data.box_by_key:
+            print(f"  ignoring {row['movie_name']}: not in {INPUT_PATH.name}")
+        elif row["imdb_id"].strip():
+            pending_ids.append(row)
+        elif row["reason"] == REASON_SUSPICIOUS:
+            if not wants_keep(row):
+                data.ratings.pop(key, None)
+                data.not_found[key] = not_found_row(row, REASON_WRONG_MATCH)
+                print(f"  removed wrong match: {row['movie_name']}")
+        else:
+            data.not_found[key] = not_found_row(row, REASON_NOT_FOUND)
+    data.skipped = pending_ids  # only rows still waiting on a request remain
+
+    for row in list(pending_ids):
+        text = row["imdb_id"].strip()
+        imdb_id = extract_imdb_id(text)
+        if imdb_id is None:
+            row["note"] = f"couldn't read an IMDb ID from {text!r}"
+        else:
+            found = client.lookup_id(imdb_id)
+            if found is None:
+                row["note"] = f"OMDb has no movie with ID {imdb_id}"
+            else:
+                key = row_key(row)
+                data.ratings[key] = make_ratings_row(data.box_by_key[key], found)
+                data.not_found.pop(key, None)
+                data.skipped.remove(row)
+                print(f"  added by ID: {row['movie_name']} -> {imdb_id}")
+                continue
+        print(f"  {row['movie_name']}: {row['note']} (left in {SKIPPED_PATH.name})")
 
 
 # ---------------------------------------------------------------------------
@@ -300,53 +492,53 @@ def save(box_fields, box_rows, ratings) -> None:
 def fmt_duration(seconds: float) -> str:
     seconds = int(seconds)
     hours, rest = divmod(seconds, 3600)
-    minutes_, secs = divmod(rest, 60)
-    if hours:
-        return f"{hours}h{minutes_:02d}m"
-    return f"{minutes_}m{secs:02d}s"
+    mins, secs = divmod(rest, 60)
+    return f"{hours}h{mins:02d}m" if hours else f"{mins}m{secs:02d}s"
 
 
-def describe(result: dict) -> str:
-    parts = [result["imdb_id"]]
+def describe(row: dict) -> str:
+    parts = [row["imdb_id"]]
     for label, key in (("IMDb", "imdb_rating"), ("RT", "rotten_tomatoes"), ("MC", "metascore")):
-        parts.append(f"{label} {result[key] or '-'}")
+        parts.append(f"{label} {row[key] or '-'}")
     return "  ".join(parts)
 
 
-def progress_line(done, total, client, started, name, year, result, attempts) -> str:
-    elapsed = max(time.monotonic() - started, 1e-9)
-    rate = client.requests_made / elapsed
-    if result["status"] == STATUS_OK:
-        outcome = "OK  " + describe(result)
-    else:
-        outcome = f"MISS (not found after {attempts} request{'s' if attempts != 1 else ''})"
+def progress_line(done, total, client, started, name, year, outcome) -> str:
+    rate = client.requests_made / max(time.monotonic() - started, 1e-9)
     return (
         f"[{done:>6,}/{total:,} {done / total:6.1%}] "
-        f"req {client.requests_made:>5,} {rate:4.1f}/s | "
-        f"{name} ({year or '?'}) | {outcome}"
+        f"req {client.requests_made:>5,} {rate:4.1f}/s | {name} ({year or '?'}) | {outcome}"
     )
 
 
-def print_summary(reason, client, started, processed, ok, missed, ratings) -> None:
-    total = len(ratings)
-    done = sum(1 for r in ratings if r["status"])
-    remaining = total - done
+def print_summary(reason, client, started, counts, eligible, data, flagged_rows) -> None:
+    done = sum(1 for key in data.known_keys() if key in eligible)
+    remaining = len(eligible) - done
     elapsed = time.monotonic() - started
-    first_pending = next((i + 1 for i, r in enumerate(ratings) if not r["status"]), None)
-
     print()
     print("=" * 72)
     print(f"Stopped: {reason}")
     print(
-        f"This run: {processed:,} movies ({ok:,} found, {missed:,} not found), "
-        f"{client.requests_made:,} requests in {fmt_duration(elapsed)} "
+        f"This run: {counts['processed']:,} movies ({counts['ok']:,} matched, {counts['flagged']:,} suspicious, "
+        f"{counts['missed']:,} not found), {client.requests_made:,} requests in {fmt_duration(elapsed)} "
         f"({client.requests_made / max(elapsed, 1e-9):.1f} requests/s)"
     )
-    print(f"Overall:  {done:,} of {total:,} movies done ({done / total:.1%}), {remaining:,} left")
-    if remaining:
-        print(f"Next run: starts at input row {first_pending:,}")
-    else:
-        print("All movies have been looked up.")
+    print(f"Overall:  {done:,} of {len(eligible):,} eligible movies done ({done / max(len(eligible), 1):.1%}), {remaining:,} left")
+    print("All eligible movies have been looked up." if not remaining else "Rerun to continue.")
+
+    new_missed = [r for r in flagged_rows if r["reason"] == REASON_NOT_FOUND]
+    new_suspicious = [r for r in flagged_rows if r["reason"] == REASON_SUSPICIOUS]
+    if new_missed:
+        print(f"\nNot found this run ({len(new_missed)}):")
+        for row in new_missed:
+            print(f"  - {row['movie_name']} ({row['year']})")
+    if new_suspicious:
+        print(f"\nSuspicious matches this run ({len(new_suspicious)}):")
+        for row in new_suspicious:
+            print(f"  - {row['movie_name']} ({row['year']}): {row['detail']}")
+    if data.skipped:
+        print(f"\n{len(data.skipped)} row(s) in {SKIPPED_PATH.name} to review before the next run "
+              "(fill in imdb_id, or set keep = FALSE on a suspicious match).")
     print("=" * 72)
 
 
@@ -361,53 +553,65 @@ def main() -> int:
     if not INPUT_PATH.exists():
         sys.exit(f"{INPUT_PATH} not found. Run get_box_office.py first, or change INPUT_PATH.")
 
-    box_fields, box_rows = read_csv(INPUT_PATH)
-    for path in (RATINGS_PATH, MOVIE_DATA_PATH):
-        path.parent.mkdir(parents=True, exist_ok=True)
-    ratings = load_ratings(RATINGS_PATH, box_rows)
-    if RETRY_NOT_FOUND:
-        for row in ratings:
-            if row["status"] == STATUS_NOT_FOUND:
-                row["status"] = ""
+    data = Data(*read_csv(INPUT_PATH))
+    data.load()
+    give_up = rows_to_give_up(data.skipped)
+    if give_up:
+        confirm_give_up(give_up)  # exits without changing anything unless confirmed
 
-    pending = [i for i, row in enumerate(ratings) if not row["status"]]
-    total = len(ratings)
-    print(f"Input:   {INPUT_PATH} ({total:,} movies)")
+    eligible = {row_key(b) for b in data.box_rows if money(b.get(BOX_OFFICE_COLUMN)) >= MIN_BOX_OFFICE}
+    print(f"Input:   {INPUT_PATH} ({len(data.box_rows):,} movies; "
+          f"{len(data.box_rows) - len(eligible):,} under ${MIN_BOX_OFFICE:,} are not looked up)")
     print(f"Output:  {RATINGS_PATH}, {MOVIE_DATA_PATH}")
-    print(f"Done:    {total - len(pending):,}   To do: {len(pending):,}")
-    print()
+    print(f"Files:   {SKIPPED_PATH}, {NOT_FOUND_PATH}")
 
     client = OmdbClient(api_key)
     started = time.monotonic()
-    processed = ok = missed = 0
-    reason, exit_code = "all movies looked up", 0
+    counts = {"processed": 0, "ok": 0, "flagged": 0, "missed": 0}
+    flagged_rows: list[dict] = []
+    reason, exit_code = "all eligible movies looked up", 0
 
     try:
-        for index in pending:
-            row = box_rows[index]
+        if data.skipped:
+            print(f"\nApplying your edits to {SKIPPED_PATH.name}:")
+            review_skipped(data, client)
+
+        known = data.known_keys()
+        pending = [b for b in data.box_rows if row_key(b) in eligible and row_key(b) not in known]
+        already = len(eligible) - len(pending)
+        print(f"\nDone: {already:,}   To do: {len(pending):,}\n")
+
+        for box in pending:
             requests_before = client.requests_made
-            data = find_movie(client, row, MAX_ATTEMPTS)
-            result = blank_ratings_row(row)  # name and our year; OMDb's year replaces it below
-            if data is None:
-                result["status"] = STATUS_NOT_FOUND
-                missed += 1
+            found = find_movie(client, box)
+            if found is None:
+                attempts = client.requests_made - requests_before
+                detail = f"no match after {attempts} request{'s' if attempts != 1 else ''}"
+                row = skipped_row(box, REASON_NOT_FOUND, detail)
+                counts["missed"] += 1
+                outcome = f"MISS ({detail})"
             else:
-                parsed = parse_omdb(data)
-                parsed["year"] = parsed["year"] or result["year"]
-                result.update(parsed)
-                ok += 1
-            ratings[index] = result
-            processed += 1
-            done = total - len(pending) + processed
+                data.ratings[row_key(box)] = ratings_row = make_ratings_row(box, found)
+                counts["ok"] += 1
+                why = suspicious_reason(box, found)
+                outcome = "OK  " + describe(ratings_row)
+                row = None
+                if why:
+                    detail = f"matched '{found.get('Title', '?')}' {ratings_row['imdb_id']}: {why}"
+                    row = skipped_row(box, REASON_SUSPICIOUS, detail)
+                    counts["flagged"] += 1
+                    outcome = f"CHECK {why} | " + describe(ratings_row)
+            if row:
+                data.skipped.append(row)
+                flagged_rows.append(row)
+            counts["processed"] += 1
             print(
-                progress_line(
-                    done, total, client, started, row["movie_name"], movie_year(row),
-                    ratings[index], client.requests_made - requests_before,
-                ),
+                progress_line(already + counts["processed"], len(eligible), client, started,
+                              box["movie_name"], movie_year(box), outcome),
                 flush=True,
             )
-            if processed % SAVE_EVERY == 0:
-                save(box_fields, box_rows, ratings)
+            if counts["processed"] % SAVE_EVERY == 0:
+                data.save()
     except RequestLimitReached as error:
         reason = f"OMDb daily limit reached ({error}); the current movie will be retried next run"
     except OmdbError as error:
@@ -415,9 +619,9 @@ def main() -> int:
     except KeyboardInterrupt:
         reason = "interrupted"
     finally:
-        save(box_fields, box_rows, ratings)
+        data.save()
 
-    print_summary(reason, client, started, processed, ok, missed, ratings)
+    print_summary(reason, client, started, counts, eligible, data, flagged_rows)
     return exit_code
 
 
