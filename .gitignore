@@ -2,3 +2,5 @@ data/ex_export.csv
 .devcontainer/devcontainer-lock.json
 data/web-scrapers/cache/
 data/web-scrapers/box_office.csv
+.env
+data/box_office.csv
