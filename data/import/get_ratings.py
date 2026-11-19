@@ -19,15 +19,19 @@ says the limit is reached (or an error occurs), saves, and tells you where it
 got to. Rerun it the next day to continue; anything already in one of the
 files above is not looked up again.
 
-If a title isn't found, shorter titles (e.g. "Ramayana: Rise of a Legend" ->
-"Ramayana") and neighbouring years are tried, up to MAX_ATTEMPTS requests.
+If a title isn't found, other forms of the title are tried (each side of a colon
+or dash, e.g. "John Wick: Ballerina" -> "John Wick", "Ballerina") and nearby
+years (up to MAX_YEAR_OFFSET away), up to MAX_ATTEMPTS requests. A match found
+2 or more years off is marked suspicious. A movie that is never found can use
+all MAX_ATTEMPTS requests.
 
 Reviewing SKIPPED_PATH
     A run writes two kinds of rows there:
       not_found   No match. Fill in imdb_id (a "tt..." ID or an IMDb URL) to
                   include the movie, or leave it blank to give up on it.
       suspicious  A match whose release date doesn't fit (more than
-                  SUSPICIOUS_DAYS after the chart date, or far from its year).
+                  SUSPICIOUS_DAYS after the chart date, far from its year, or
+                  found by searching 2+ years off).
                   It is kept in the CSVs by default (keep = TRUE). Set keep to
                   FALSE to remove it, or fill in imdb_id to replace it.
     At the start of the next run the script applies your edits (an ID costs one
@@ -63,6 +67,7 @@ NOT_FOUND_PATH = DATA_DIR / "sample_not-found.csv"  # e.g. DATA_DIR / "sample_no
 MIN_BOX_OFFICE = 500_000  # movies below this inflation-adjusted domestic total aren't looked up
 SUSPICIOUS_DAYS = 200  # flag a match released more than this many days after its chart date
 MAX_ATTEMPTS = 3  # most requests spent on one movie before calling it not found
+MAX_YEAR_OFFSET = 3  # also search this many years either side (2+ years off is flagged suspicious)
 # ------------------------------------------------------------------------------
 
 OMDB_URL = "https://www.omdbapi.com/"
@@ -183,13 +188,18 @@ def normalize_title(title: str) -> str:
     return " ".join(title.split())
 
 
+TITLE_SEPARATOR = re.compile(r"\s*[:\u2013\u2014]\s*|\s+-\s+")  # colon, en/em dash, spaced hyphen
+MIN_PART_LENGTH = 3  # skip tiny pieces of a title; they would match unrelated movies
+
+
 def title_candidates(name: str) -> list[str]:
-    """Titles to try, longest first: full, without (...), before ':' or ' - '."""
+    """Titles to try, full first: the whole title, without (...), then each side
+    of a colon or dash ("John Wick: Ballerina" -> "John Wick", "Ballerina")."""
     full = normalize_title(name)
     no_parentheses = re.sub(r"\s*\([^)]*\)", "", full).strip()
-    before_subtitle = re.split(r"\s*[:\u2013\u2014]\s*|\s+-\s+", no_parentheses, maxsplit=1)[0]
+    parts = [part.strip() for part in TITLE_SEPARATOR.split(no_parentheses)]
     candidates = []
-    for title in (full, no_parentheses, before_subtitle):
+    for title in (full, no_parentheses, *(p for p in parts if len(p) >= MIN_PART_LENGTH)):
         if title and title not in candidates:
             candidates.append(title)
     return candidates
@@ -204,21 +214,32 @@ def movie_year(row: dict) -> int | None:
     return int(match.group(1)) if match else None
 
 
-def attempts_for(row: dict) -> list[tuple[str, int | None]]:
-    """The (title, year) pairs to try in order: every title at the year, then at year+1, then year-1."""
+def year_offsets() -> list[int]:
+    """0, +1, -1, +2, -2, ... out to MAX_YEAR_OFFSET."""
+    return [0] + [step for n in range(1, MAX_YEAR_OFFSET + 1) for step in (n, -n)]
+
+
+def attempts_for(row: dict) -> list[tuple[str, int | None, int]]:
+    """(title, year, offset) to try in order: every title at the year, then at
+    year+1, year-1, year+2, ... Without a year, just the titles."""
     titles = title_candidates(row["movie_name"])
     year = movie_year(row)
-    years = [year, year + 1, year - 1] if year else [None]
-    return [(title, y) for y in years for title in titles]
+    if year is None:
+        return [(title, None, 0) for title in titles]
+    return [(title, year + offset, offset) for offset in year_offsets() for title in titles]
 
 
-def find_movie(client: OmdbClient, row: dict) -> dict | None:
-    """Try the title/year fallbacks in turn; return OMDb's data or None if none matched."""
-    for title, year in attempts_for(row)[:MAX_ATTEMPTS]:
+def find_movie(client: OmdbClient, row: dict) -> tuple[dict | None, int]:
+    """Try the title/year fallbacks in turn.
+
+    Returns (OMDb's data, how many years off the search was), or (None, 0) if
+    nothing matched.
+    """
+    for title, year, offset in attempts_for(row)[:MAX_ATTEMPTS]:
         data = client.lookup(title, year)
         if data is not None:
-            return data
-    return None
+            return data, offset
+    return None, 0
 
 
 def clean(value: str | None) -> str:
@@ -267,18 +288,20 @@ def make_ratings_row(box: dict, data: dict) -> dict:
     return row
 
 
-def suspicious_reason(box: dict, data: dict) -> str | None:
+def suspicious_reason(box: dict, data: dict, year_offset: int = 0) -> str | None:
     """Why a match looks wrong, or None. Only automatic (title) matches are checked."""
+    reasons = []
+    if abs(year_offset) >= 2:
+        reasons.append(f"found searching {abs(year_offset)} years off the box office year")
     released = parse_release(clean(data.get("Released")))
-    if released is None:
-        return None
-    days = (released - date.fromisoformat(box["chart_date"])).days
-    if days > SUSPICIOUS_DAYS:
-        return f"released {released}, {days} days after the chart date"
-    year = year_of(data.get("Year"))
-    if year and abs(released.year - year) > 1:
-        return f"released {released}, far from its year {year}"
-    return None
+    if released is not None:
+        days = (released - date.fromisoformat(box["chart_date"])).days
+        year = year_of(data.get("Year"))
+        if days > SUSPICIOUS_DAYS:
+            reasons.append(f"released {released}, {days} days after the chart date")
+        elif year and abs(released.year - year) > 1:
+            reasons.append(f"released {released}, far from its year {year}")
+    return "; ".join(reasons) or None
 
 
 def money(text: str | None) -> int:
@@ -570,7 +593,7 @@ def main() -> int:
 
         for box in pending:
             requests_before = client.requests_made
-            found = find_movie(client, box)
+            found, year_offset = find_movie(client, box)
             if found is None:
                 attempts = client.requests_made - requests_before
                 detail = f"no match after {attempts} request{'s' if attempts != 1 else ''}"
@@ -580,7 +603,7 @@ def main() -> int:
             else:
                 data.ratings[row_key(box)] = ratings_row = make_ratings_row(box, found)
                 counts["ok"] += 1
-                why = suspicious_reason(box, found)
+                why = suspicious_reason(box, found, year_offset)
                 outcome = "OK  " + describe(ratings_row)
                 row = None
                 if why:
