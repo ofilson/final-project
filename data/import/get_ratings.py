@@ -1,36 +1,33 @@
 """Add OMDb ratings to the box office data, a day's worth of requests at a time.
 
-Reads data/box_office.csv and writes two files next to it:
-    ratings.csv     one row per box office row, in the same order, holding what
-                    OMDb returned (ratings, awards, year, ...).
-    movie_data.csv  box_office.csv plus the OMDb columns that box office doesn't
-                    already have. Movies not fetched yet have blank OMDb columns.
+Reads the box office CSV and writes two files in OUTPUT_DIR:
+    ratings.csv     one row per box office row, in the same order: the movie's
+                    name and year, then what OMDb returned (ratings, awards, ...).
+    movie_data.csv  the box office CSV plus the OMDb columns it doesn't already
+                    have (not the name and year). Movies not fetched yet have
+                    blank OMDb columns.
 
 OMDb's free tier allows 1000 requests a day, so the script is built to be
 stopped and continued on later days:
     * ratings.csv is the progress record. A row with a blank `status` has not
       been looked up yet, so every run continues with the first of those.
-    * The script stops cleanly when the request budget (--limit) is used up,
-      when OMDb says its daily limit is reached, or when any error occurs. It
-      prints how many movies are done and where the next run will start.
+    * The script stops cleanly when the request budget (REQUEST_LIMIT) is used
+      up, when OMDb says its daily limit is reached, or when any error occurs.
+      It prints how many movies are done and where the next run will start.
     * Both files are saved every few movies and again on exit, including Ctrl-C.
 
 Each lookup can take several requests: if a title isn't found, shorter titles
 (e.g. "Ramayana: Rise of a Legend" -> "Ramayana") and neighbouring years are
-tried, up to --max-attempts requests per movie. The budget counts requests, not
+tried, up to MAX_ATTEMPTS requests per movie. The budget counts requests, not
 movies. A movie where every attempt says "not found" is marked `not_found` and
-isn't retried unless you pass --retry-not-found.
+isn't retried unless RETRY_NOT_FOUND is True.
 
-Usage (from the repo root):
-    python data/import/get_ratings.py                    # up to 1000 requests
-    python data/import/get_ratings.py --limit 600        # only 600 requests left today
-    python data/import/get_ratings.py --input data/sample_box_office.csv --output-dir /tmp/sample
-    python data/import/get_ratings.py --retry-not-found  # look up the misses again
+Usage (from the repo root), after adjusting the settings below:
+    python data/import/get_ratings.py
 
 The API key is read from OMDB_API_KEY (set it in .env).
 """
 
-import argparse
 import csv
 import os
 import re
@@ -42,20 +39,27 @@ import requests
 from dotenv import load_dotenv
 
 DATA_DIR = Path(__file__).resolve().parent.parent
-DEFAULT_INPUT = DATA_DIR / "box_office.csv"
+
+# --- Settings: edit these before a run ---------------------------------------
+INPUT_PATH = DATA_DIR / "box_office.csv"  # or DATA_DIR / "sample_box_office.csv"
+OUTPUT_DIR = DATA_DIR  # ratings.csv and movie_data.csv are written here
+REQUEST_LIMIT = 1000  # most requests to make this run (OMDb free tier: 1000 a day)
+MAX_ATTEMPTS = 5  # most requests spent on one movie before calling it not found
+RETRY_NOT_FOUND = False  # True: look up movies marked not_found again
+# ------------------------------------------------------------------------------
 
 OMDB_URL = "https://www.omdbapi.com/"
-DEFAULT_LIMIT = 1000  # OMDb free tier, requests per day
-DEFAULT_MAX_ATTEMPTS = 5  # requests spent on one movie before calling it not found
 TIMEOUT_SECONDS = 10
 SAVE_EVERY = 25  # movies between saves (a save also happens on exit)
 
 STATUS_OK = "ok"
 STATUS_NOT_FOUND = "not_found"
 
+# Identify each row in ratings.csv. Not carried into movie_data.csv.
+IDENTITY_COLUMNS = ["movie_name", "year"]
+
 # Columns that exist only in OMDb. They go into movie_data.csv as they are.
 OMDB_ONLY_COLUMNS = [
-    "year",
     "released",
     "imdb_id",
     "imdb_rating",
@@ -77,7 +81,7 @@ FILL_COLUMNS = {
     "omdb_production": ("Production", "production_companies"),
 }
 
-RATINGS_FIELDNAMES = [*OMDB_ONLY_COLUMNS, *FILL_COLUMNS, "status"]
+RATINGS_FIELDNAMES = [*IDENTITY_COLUMNS, *OMDB_ONLY_COLUMNS, *FILL_COLUMNS, "status"]
 
 
 # ---------------------------------------------------------------------------
@@ -92,7 +96,7 @@ class RequestLimitReached(OmdbError):
 
 
 class BudgetExhausted(Exception):
-    """This run's --limit has been spent."""
+    """This run's REQUEST_LIMIT has been spent."""
 
 
 # ---------------------------------------------------------------------------
@@ -115,7 +119,7 @@ class OmdbClient:
         """Return OMDb's data for a title, or None if OMDb doesn't know it."""
         if self.requests_used >= self.limit:
             raise BudgetExhausted
-        params = {"t": title, "type": "movie", "apikey": self.api_key}
+        params = {"t": title, "apikey": self.api_key}
         if year:
             params["y"] = str(year)
         self.requests_used += 1
@@ -190,7 +194,7 @@ def parse_omdb(data: dict) -> dict:
     """Turn an OMDb response into a ratings.csv row."""
     by_source = {item.get("Source"): item.get("Value", "") for item in data.get("Ratings", [])}
     row = {
-        "year": clean(data.get("Year")),
+        "year": clean(data.get("Year")),  # OMDb's year; the caller falls back to ours if blank
         "released": clean(data.get("Released")),
         "imdb_id": clean(data.get("imdbID")),
         "imdb_rating": clean(data.get("imdbRating")) or first_number(by_source.get("Internet Movie Database", "")),
@@ -232,23 +236,36 @@ def write_csv(path: Path, fieldnames: list[str], rows: list[dict]) -> None:
     temp.replace(path)
 
 
-def blank_ratings_row() -> dict:
-    return {column: "" for column in RATINGS_FIELDNAMES}
+def blank_ratings_row(box_row: dict) -> dict:
+    """An unprocessed row: just the movie's name and the year we'd look it up under."""
+    row = {column: "" for column in RATINGS_FIELDNAMES}
+    row["movie_name"] = box_row["movie_name"]
+    row["year"] = movie_year(box_row) or ""
+    return row
 
 
-def load_ratings(path: Path, expected_rows: int) -> list[dict]:
-    """Read ratings.csv, or start an empty one with a row per box office row."""
+def load_ratings(path: Path, box_rows: list[dict]) -> list[dict]:
+    """Read ratings.csv, or start a new one with a row per box office row.
+
+    ratings.csv has no key column; its rows line up with the input rows, so the
+    row count and movie names are checked to catch a mismatched file.
+    """
     if not path.exists():
-        return [blank_ratings_row() for _ in range(expected_rows)]
+        return [blank_ratings_row(box) for box in box_rows]
     _, rows = read_csv(path)
-    if len(rows) != expected_rows:
+    mismatch = len(rows) != len(box_rows) or next(
+        (i + 1 for i, (rating, box) in enumerate(zip(rows, box_rows)) if rating["movie_name"] != box["movie_name"]),
+        None,
+    )
+    if mismatch:
+        where = f"row {mismatch}" if mismatch is not True else f"{len(rows)} rows vs {len(box_rows)} in the input"
         sys.exit(
-            f"{path} has {len(rows)} rows but the input has {expected_rows}. "
-            "ratings.csv is matched to the input row by row, so they must be "
-            "the same file. Delete ratings.csv and movie_data.csv to start over, "
-            "or use --output-dir to keep this input's results separate."
+            f"{path} doesn't match INPUT_PATH ({where}). ratings.csv is matched to "
+            "the input row by row, so they must come from the same file. Delete "
+            "ratings.csv and movie_data.csv to start over, or point OUTPUT_DIR "
+            "somewhere else for this input."
         )
-    return [{**blank_ratings_row(), **row} for row in rows]
+    return [{**blank_ratings_row(box), **row} for row, box in zip(rows, box_rows)]
 
 
 def minutes(runtime: str) -> str:
@@ -344,41 +361,30 @@ def print_summary(reason, client, started, processed, ok, missed, ratings) -> No
 # ---------------------------------------------------------------------------
 # Putting it together
 # ---------------------------------------------------------------------------
-def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Add OMDb ratings to box office data.")
-    parser.add_argument("--input", type=Path, default=DEFAULT_INPUT, help="box office CSV (default: data/box_office.csv)")
-    parser.add_argument("--output-dir", type=Path, default=DATA_DIR, help="where ratings.csv and movie_data.csv go (default: data/)")
-    parser.add_argument("--limit", type=int, default=DEFAULT_LIMIT, help="most requests to make this run (default: %(default)s)")
-    parser.add_argument("--max-attempts", type=int, default=DEFAULT_MAX_ATTEMPTS, help="most requests per movie (default: %(default)s)")
-    parser.add_argument("--retry-not-found", action="store_true", help="look up movies previously marked not_found again")
-    return parser.parse_args()
-
-
 def main() -> int:
-    args = parse_args()
     load_dotenv()
     api_key = os.getenv("OMDB_API_KEY")
     if not api_key:
         sys.exit("OMDB_API_KEY is not set. Put it in .env.")
-    if not args.input.exists():
-        sys.exit(f"{args.input} not found. Run get_box_office.py first, or pass --input.")
+    if not INPUT_PATH.exists():
+        sys.exit(f"{INPUT_PATH} not found. Run get_box_office.py first, or change INPUT_PATH.")
 
-    box_fields, box_rows = read_csv(args.input)
-    args.output_dir.mkdir(parents=True, exist_ok=True)
-    ratings = load_ratings(args.output_dir / "ratings.csv", len(box_rows))
-    if args.retry_not_found:
+    box_fields, box_rows = read_csv(INPUT_PATH)
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    ratings = load_ratings(OUTPUT_DIR / "ratings.csv", box_rows)
+    if RETRY_NOT_FOUND:
         for row in ratings:
             if row["status"] == STATUS_NOT_FOUND:
                 row["status"] = ""
 
     pending = [i for i, row in enumerate(ratings) if not row["status"]]
     total = len(ratings)
-    print(f"Input:   {args.input} ({total:,} movies)")
-    print(f"Output:  {args.output_dir}/ratings.csv, movie_data.csv")
-    print(f"Done:    {total - len(pending):,}   To do: {len(pending):,}   Request budget this run: {args.limit:,}")
+    print(f"Input:   {INPUT_PATH} ({total:,} movies)")
+    print(f"Output:  {OUTPUT_DIR}/ratings.csv, movie_data.csv")
+    print(f"Done:    {total - len(pending):,}   To do: {len(pending):,}   Request budget this run: {REQUEST_LIMIT:,}")
     print()
 
-    client = OmdbClient(api_key, args.limit)
+    client = OmdbClient(api_key, REQUEST_LIMIT)
     started = time.monotonic()
     processed = ok = missed = 0
     reason, exit_code = "all movies looked up", 0
@@ -387,13 +393,17 @@ def main() -> int:
         for index in pending:
             row = box_rows[index]
             requests_before = client.requests_used
-            data = find_movie(client, row, args.max_attempts)
+            data = find_movie(client, row, MAX_ATTEMPTS)
+            result = blank_ratings_row(row)  # name and our year; OMDb's year replaces it below
             if data is None:
-                ratings[index] = {**blank_ratings_row(), "status": STATUS_NOT_FOUND}
+                result["status"] = STATUS_NOT_FOUND
                 missed += 1
             else:
-                ratings[index] = parse_omdb(data)
+                parsed = parse_omdb(data)
+                parsed["year"] = parsed["year"] or result["year"]
+                result.update(parsed)
                 ok += 1
+            ratings[index] = result
             processed += 1
             done = total - len(pending) + processed
             print(
@@ -404,9 +414,9 @@ def main() -> int:
                 flush=True,
             )
             if processed % SAVE_EVERY == 0:
-                save(args.output_dir, box_fields, box_rows, ratings)
+                save(OUTPUT_DIR, box_fields, box_rows, ratings)
     except BudgetExhausted:
-        reason = f"request budget of {args.limit:,} used (the current movie will be retried next run)"
+        reason = f"request budget of {REQUEST_LIMIT:,} used (the current movie will be retried next run)"
     except RequestLimitReached as error:
         reason = f"OMDb daily limit reached ({error})"
     except OmdbError as error:
@@ -414,7 +424,7 @@ def main() -> int:
     except KeyboardInterrupt:
         reason = "interrupted"
     finally:
-        save(args.output_dir, box_fields, box_rows, ratings)
+        save(OUTPUT_DIR, box_fields, box_rows, ratings)
 
     print_summary(reason, client, started, processed, ok, missed, ratings)
     return exit_code
