@@ -59,14 +59,14 @@ from dotenv import load_dotenv
 DATA_DIR = Path(__file__).resolve().parent.parent
 
 # --- Settings: edit these before a run ---------------------------------------
-INPUT_PATH = DATA_DIR / "sample_box_office.csv"  # or DATA_DIR / "sample_box_office.csv"
-RATINGS_PATH = DATA_DIR / "sample_ratings.csv"  # e.g. DATA_DIR / "sample_ratings.csv"
-MOVIE_DATA_PATH = DATA_DIR / "sample_movie_data.csv"  # e.g. DATA_DIR / "sample_movie_data.csv"
-SKIPPED_PATH = DATA_DIR / "sample_skipped.csv"  # e.g. DATA_DIR / "sample_skipped.csv"
-NOT_FOUND_PATH = DATA_DIR / "sample_not-found.csv"  # e.g. DATA_DIR / "sample_not-found.csv"
+INPUT_PATH = DATA_DIR / "box_office.csv"  # or DATA_DIR / "sample_box_office.csv"
+RATINGS_PATH = DATA_DIR / "ratings.csv"  # e.g. DATA_DIR / "sample_ratings.csv"
+MOVIE_DATA_PATH = DATA_DIR / "movie_data.csv"  # e.g. DATA_DIR / "sample_movie_data.csv"
+SKIPPED_PATH = DATA_DIR / "skipped.csv"  # e.g. DATA_DIR / "sample_skipped.csv"
+NOT_FOUND_PATH = DATA_DIR / "not-found.csv"  # e.g. DATA_DIR / "sample_not-found.csv"
 MIN_BOX_OFFICE = 500_000  # movies below this inflation-adjusted domestic total aren't looked up
 SUSPICIOUS_DAYS = 200  # flag a match released more than this many days after its chart date
-MAX_ATTEMPTS = 3  # most requests spent on one movie before calling it not found
+MAX_ATTEMPTS = 25  # most requests spent on one movie before calling it not found
 MAX_YEAR_OFFSET = 3  # also search this many years either side (2+ years off is flagged suspicious)
 # ------------------------------------------------------------------------------
 
