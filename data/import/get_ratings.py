@@ -50,6 +50,7 @@ The API key is read from OMDB_API_KEY (set it in .env).
 import csv
 import os
 import re
+import shutil
 import sys
 import time
 from collections import defaultdict
@@ -369,7 +370,13 @@ def write_csv(path: Path, fieldnames: list[str], rows: list[dict]) -> None:
         writer = csv.DictWriter(f, fieldnames=fieldnames, extrasaction="ignore")
         writer.writeheader()
         writer.writerows(rows)
-    temp.replace(path)
+    try:
+        temp.replace(path)
+    except PermissionError:
+        # Replacing can fail while another program (an editor, a spreadsheet) has
+        # the file open. Writing into the existing file sometimes still works.
+        shutil.copyfile(temp, path)  # raises PermissionError again if it is really locked
+        temp.unlink(missing_ok=True)
 
 
 def read_optional(path: Path, required: list[str]) -> list[dict]:
@@ -461,12 +468,30 @@ class Data:
             rows.append({**box, **{column: rating.get(column, "") for column in new_columns}})
         return self.box_fields + new_columns, rows
 
-    def save(self) -> None:
-        write_csv(RATINGS_PATH, RATINGS_FIELDNAMES, self.in_box_order(self.ratings.values()))
-        fieldnames, rows = self.movie_data()
-        write_csv(MOVIE_DATA_PATH, fieldnames, rows)
-        write_csv(SKIPPED_PATH, SKIPPED_FIELDNAMES, self.skipped)  # as is: your rows keep their order
-        write_csv(NOT_FOUND_PATH, NOT_FOUND_FIELDNAMES, self.in_box_order(self.not_found.values()))
+    def save(self) -> list[Path]:
+        """Write all four files and return the ones that couldn't be written.
+
+        The order matters if a save is cut short: not-found.csv and ratings.csv
+        come before skipped.csv, so a movie leaving skipped.csv is already
+        recorded somewhere else and is never searched for again by mistake.
+        One locked file doesn't stop the others from being saved.
+        """
+        fieldnames, movie_rows = self.movie_data()
+        files = [
+            (NOT_FOUND_PATH, NOT_FOUND_FIELDNAMES, self.in_box_order(self.not_found.values())),
+            (RATINGS_PATH, RATINGS_FIELDNAMES, self.in_box_order(self.ratings.values())),
+            (MOVIE_DATA_PATH, fieldnames, movie_rows),
+            (SKIPPED_PATH, SKIPPED_FIELDNAMES, self.skipped),  # as is: your rows keep their order
+        ]
+        failed = []
+        for path, names, rows in files:
+            try:
+                write_csv(path, names, rows)
+            except OSError as error:
+                failed.append(path)
+                print(f"\nWARNING: couldn't save {path} ({error}). If it is open in an editor or "
+                      "spreadsheet, close it. It is safe to rerun: nothing is lost.")
+        return failed
 
 
 def skipped_row(box: dict, reason: str, detail: str) -> dict:
@@ -575,6 +600,13 @@ def review_skipped(data: Data, client: OmdbClient) -> None:
         if imdb_id is None:
             print(f"  {label(row)}: couldn't read an IMDb ID from {text!r} (left in {SKIPPED_PATH.name})")
             continue
+        key = data.match_key(row)
+        if data.ratings.get(key, {}).get("imdb_id", "").lower() == imdb_id:
+            # Already added (e.g. an earlier run was cut off before skipped.csv was saved).
+            data.not_found.pop(key, None)
+            data.skipped.remove(row)
+            print(f"  already added: {label(row)} -> {imdb_id}")
+            continue
         if imdb_id not in results:
             data_for_id = client.lookup_id(imdb_id)
             results[imdb_id] = (data_for_id, "" if data_for_id else client.last_error)
@@ -582,7 +614,6 @@ def review_skipped(data: Data, client: OmdbClient) -> None:
         if found is None:
             print(f"  {label(row)}: {imdb_id} -> OMDb said {error!r} (left in {SKIPPED_PATH.name})")
             continue
-        key = data.match_key(row)
         data.ratings[key] = make_ratings_row(data.box_by_key[key], found)
         data.not_found.pop(key, None)
         data.skipped.remove(row)
@@ -723,9 +754,12 @@ def main() -> int:
     except KeyboardInterrupt:
         reason = "interrupted"
     finally:
-        data.save()
+        failed_saves = data.save()
 
     print_summary(reason, client, started, counts, eligible, data, flagged_rows)
+    if failed_saves:
+        print("NOT SAVED: " + ", ".join(path.name for path in failed_saves))
+        exit_code = 1
     return exit_code
 
 
