@@ -35,9 +35,11 @@ Reviewing SKIPPED_PATH
                   It is kept in the CSVs by default (keep = TRUE). Set keep to
                   FALSE to remove it, or fill in imdb_id to replace it.
     At the start of the next run the script applies your edits (an ID costs one
-    request) and empties the file, apart from IDs OMDb rejected, which stay
-    with a note. Rows with no ID that would be given up on are listed first and
-    you are asked to confirm, so a rerun without reviewing can't drop them.
+    request) and empties the file, apart from rows with an imdb_id that OMDb
+    didn't return. Those are left exactly as you wrote them and tried again
+    next run; a row with an ID is only ever removed once its movie is found.
+    Rows with no ID that would be given up on are listed first and you are
+    asked to confirm, so a rerun without reviewing can't drop them.
 
 Usage (from the repo root), after adjusting the settings below:
     python data/import/get_ratings.py
@@ -50,6 +52,7 @@ import os
 import re
 import sys
 import time
+from collections import defaultdict
 from datetime import date, datetime
 from pathlib import Path
 
@@ -121,6 +124,21 @@ def row_key(row: dict) -> Key:
     return (row["movie_key"], row["chart_date"])
 
 
+# Spreadsheets often rewrite "2026-11-06" as "11/6/2026" when saving a CSV.
+DATE_FORMATS = ("%Y-%m-%d", "%m/%d/%Y", "%m/%d/%y", "%Y/%m/%d", "%d-%b-%y", "%d-%b-%Y")
+
+
+def normalize_date(text: str) -> str:
+    """Return a date in the box office file's YYYY-MM-DD form if it can be read."""
+    text = text.strip()
+    for fmt in DATE_FORMATS:
+        try:
+            return datetime.strptime(text, fmt).date().isoformat()
+        except ValueError:
+            continue
+    return text
+
+
 # ---------------------------------------------------------------------------
 # Stopping conditions
 # ---------------------------------------------------------------------------
@@ -141,6 +159,7 @@ class OmdbClient:
     def __init__(self, api_key: str):
         self.api_key = api_key
         self.requests_made = 0
+        self.last_error = ""  # OMDb's message for the most recent "not found"
         self.session = requests.Session()
 
     def redact(self, text: str) -> str:
@@ -168,6 +187,7 @@ class OmdbClient:
         if "limit" in lowered:  # "Request limit reached!"
             raise RequestLimitReached(message)
         if "not found" in lowered or "incorrect imdb id" in lowered:
+            self.last_error = message
             return None
         raise OmdbError(message)  # e.g. "Invalid API key!"
 
@@ -362,6 +382,9 @@ class Data:
         self.box_rows = box_rows
         self.box_by_key = {row_key(row): row for row in box_rows}
         self.order = {key: i for i, key in enumerate(self.box_by_key)}
+        self.keys_by_movie_key: dict[str, list[Key]] = defaultdict(list)
+        for key in self.box_by_key:
+            self.keys_by_movie_key[key[0]].append(key)
         self.ratings: dict[Key, dict] = {}
         self.not_found: dict[Key, dict] = {}
         self.skipped: list[dict] = []
@@ -372,13 +395,30 @@ class Data:
         for row in read_optional(NOT_FOUND_PATH, ["movie_key", "chart_date"]):
             self.not_found[row_key(row)] = row
         self.skipped = read_optional(SKIPPED_PATH, ["movie_key", "chart_date"])
-        stray = [k for k in (*self.ratings, *self.not_found, *map(row_key, self.skipped)) if k not in self.box_by_key]
+        stray = [k for k in (*self.ratings, *self.not_found) if k not in self.box_by_key]
+        stray += [row_key(r) for r in self.skipped if self.match_key(r) is None]
         if stray:
             print(f"WARNING: {len(stray)} movie(s) in the output files aren't in {INPUT_PATH.name}; "
                   "is INPUT_PATH the file these were made from?")
 
+    def match_key(self, row: dict) -> Key | None:
+        """The box office key for a row from skipped.csv, or None if there isn't one.
+
+        Tries the exact key first. If a spreadsheet changed the chart_date, the
+        movie_key alone is enough when it is unique, else the date is read leniently.
+        """
+        key = row_key(row)
+        if key in self.box_by_key:
+            return key
+        candidates = self.keys_by_movie_key.get(row["movie_key"].strip(), [])
+        if len(candidates) == 1:
+            return candidates[0]
+        date_text = normalize_date(row["chart_date"])
+        return next((k for k in candidates if k[1] == date_text), None)
+
     def known_keys(self) -> set[Key]:
-        return {*self.ratings, *self.not_found, *map(row_key, self.skipped)}
+        skipped = (self.match_key(row) for row in self.skipped)
+        return {*self.ratings, *self.not_found, *(k for k in skipped if k)}
 
     def in_box_order(self, rows) -> list[dict]:
         return sorted(rows, key=lambda row: self.order.get(row_key(row), len(self.order)))
@@ -399,7 +439,7 @@ class Data:
         write_csv(RATINGS_PATH, RATINGS_FIELDNAMES, self.in_box_order(self.ratings.values()))
         fieldnames, rows = self.movie_data()
         write_csv(MOVIE_DATA_PATH, fieldnames, rows)
-        write_csv(SKIPPED_PATH, SKIPPED_FIELDNAMES, self.in_box_order(self.skipped))
+        write_csv(SKIPPED_PATH, SKIPPED_FIELDNAMES, self.skipped)  # as is: your rows keep their order
         write_csv(NOT_FOUND_PATH, NOT_FOUND_FIELDNAMES, self.in_box_order(self.not_found.values()))
 
 
@@ -419,6 +459,7 @@ def skipped_row(box: dict, reason: str, detail: str) -> dict:
 
 
 def not_found_row(row: dict, reason: str) -> dict:
+    """row is a box office row (or any row with these three columns)."""
     return {
         "movie_key": row["movie_key"],
         "chart_date": row["chart_date"],
@@ -456,44 +497,64 @@ def confirm_give_up(rows: list[dict]) -> None:
         sys.exit("Nothing was changed. Fill in imdb_id for the movies you want, then rerun.")
 
 
+def check_skipped_ids(data: Data) -> None:
+    """Exit before any request if a row with an imdb_id can't be matched to the box
+    office file. Such rows would otherwise be dropped and their movies searched
+    for by name instead of by the ID you gave."""
+    unmatched = [r for r in data.skipped if r["imdb_id"].strip() and data.match_key(r) is None]
+    if not unmatched:
+        return
+    print(f"{len(unmatched)} row(s) in {SKIPPED_PATH.name} have an imdb_id but don't match any movie in "
+          f"{INPUT_PATH.name} (matched on movie_key and chart_date), for example:")
+    for row in unmatched[:5]:
+        print(f"  - {row['movie_name']!r}: movie_key={row['movie_key']!r}, chart_date={row['chart_date']!r}")
+    sys.exit("Nothing was changed and no requests were made. Make sure movie_key and chart_date "
+             "weren't altered when you edited the file (spreadsheets often reformat them), and "
+             "that INPUT_PATH is the file these rows came from.")
+
+
 def review_skipped(data: Data, client: OmdbClient) -> None:
-    """Apply your edits to skipped.csv. Rows are resolved one at a time, so if a
-    request fails partway, the unresolved rows stay in the file for next run."""
+    """Apply your edits to skipped.csv.
+
+    Rows with an imdb_id are looked up by that ID. They are only removed from the
+    file once OMDb returns the movie; otherwise they are left exactly as they are
+    (also if a request fails partway), to be tried again next run.
+    """
     if not data.skipped:
         return
-    pending_ids = []
+    id_rows = []
     for row in data.skipped:
-        key = row_key(row)
-        if key not in data.box_by_key:
+        key = data.match_key(row)
+        if row["imdb_id"].strip():
+            id_rows.append(row)  # unmatched ones were ruled out by check_skipped_ids
+        elif key is None:
             print(f"  ignoring {row['movie_name']}: not in {INPUT_PATH.name}")
-        elif row["imdb_id"].strip():
-            pending_ids.append(row)
         elif row["reason"] == REASON_SUSPICIOUS:
             if not wants_keep(row):
                 data.ratings.pop(key, None)
-                data.not_found[key] = not_found_row(row, REASON_WRONG_MATCH)
+                data.not_found[key] = not_found_row(data.box_by_key[key], REASON_WRONG_MATCH)
                 print(f"  removed wrong match: {row['movie_name']}")
         else:
-            data.not_found[key] = not_found_row(row, REASON_NOT_FOUND)
-    data.skipped = pending_ids  # only rows still waiting on a request remain
+            data.not_found[key] = not_found_row(data.box_by_key[key], REASON_NOT_FOUND)
+    data.skipped = list(id_rows)  # rows that need a request stay until they succeed
 
-    for row in list(pending_ids):
+    if id_rows:
+        print(f"  looking up {len(id_rows)} movie(s) by IMDb ID")
+    for row in id_rows:
         text = row["imdb_id"].strip()
         imdb_id = extract_imdb_id(text)
         if imdb_id is None:
-            row["note"] = f"couldn't read an IMDb ID from {text!r}"
-        else:
-            found = client.lookup_id(imdb_id)
-            if found is None:
-                row["note"] = f"OMDb has no movie with ID {imdb_id}"
-            else:
-                key = row_key(row)
-                data.ratings[key] = make_ratings_row(data.box_by_key[key], found)
-                data.not_found.pop(key, None)
-                data.skipped.remove(row)
-                print(f"  added by ID: {row['movie_name']} -> {imdb_id}")
-                continue
-        print(f"  {row['movie_name']}: {row['note']} (left in {SKIPPED_PATH.name})")
+            print(f"  {row['movie_name']}: couldn't read an IMDb ID from {text!r} (left in {SKIPPED_PATH.name})")
+            continue
+        found = client.lookup_id(imdb_id)
+        if found is None:
+            print(f"  {row['movie_name']}: {imdb_id} -> OMDb said {client.last_error!r} (left in {SKIPPED_PATH.name})")
+            continue
+        key = data.match_key(row)
+        data.ratings[key] = make_ratings_row(data.box_by_key[key], found)
+        data.not_found.pop(key, None)
+        data.skipped.remove(row)
+        print(f"  added by ID: {row['movie_name']} -> {imdb_id} ({found.get('Title', '?')})")
 
 
 # ---------------------------------------------------------------------------
@@ -565,6 +626,7 @@ def main() -> int:
 
     data = Data(*read_csv(INPUT_PATH))
     data.load()
+    check_skipped_ids(data)
     give_up = rows_to_give_up(data.skipped)
     if give_up:
         confirm_give_up(give_up)  # exits without changing anything unless confirmed
