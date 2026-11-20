@@ -4,3 +4,7 @@ data/web-scrapers/cache/
 data/web-scrapers/box_office.csv
 .env
 data/box_office.csv
+data/movie_data.csv
+data/not-found.csv
+data/ratings.csv
+data/skipped.csv
