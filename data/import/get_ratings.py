@@ -124,19 +124,32 @@ def row_key(row: dict) -> Key:
     return (row["movie_key"], row["chart_date"])
 
 
-# Spreadsheets often rewrite "2026-11-06" as "11/6/2026" when saving a CSV.
-DATE_FORMATS = ("%Y-%m-%d", "%m/%d/%Y", "%m/%d/%y", "%Y/%m/%d", "%d-%b-%y", "%d-%b-%Y")
+def label(row: dict) -> str:
+    """A movie's name for the console; some box office rows have a blank name."""
+    return row.get("movie_name") or row.get("movie_key", "?")
 
 
-def normalize_date(text: str) -> str:
-    """Return a date in the box office file's YYYY-MM-DD form if it can be read."""
+# Spreadsheets often rewrite "2026-11-06" as "11/6/2026" or "11-06-26" when saving a CSV.
+DATE_FORMATS = (
+    "%Y-%m-%d", "%Y/%m/%d", "%y-%m-%d",
+    "%m/%d/%Y", "%m/%d/%y", "%m-%d-%Y", "%m-%d-%y",  # month first
+    "%d/%m/%Y", "%d-%m-%Y", "%d-%m-%y",              # day first
+    "%d-%b-%y", "%d-%b-%Y", "%b %d, %Y",
+)
+
+
+def date_readings(text: str) -> set[str]:
+    """Every YYYY-MM-DD date the text could mean. "03-04-15" is ambiguous (March 4
+    or April 3, 2015, ...), so all readings are returned and the caller picks the
+    one that matches a real chart date."""
     text = text.strip()
+    readings = set()
     for fmt in DATE_FORMATS:
         try:
-            return datetime.strptime(text, fmt).date().isoformat()
+            readings.add(datetime.strptime(text, fmt).date().isoformat())
         except ValueError:
             continue
-    return text
+    return readings
 
 
 # ---------------------------------------------------------------------------
@@ -395,17 +408,22 @@ class Data:
         for row in read_optional(NOT_FOUND_PATH, ["movie_key", "chart_date"]):
             self.not_found[row_key(row)] = row
         self.skipped = read_optional(SKIPPED_PATH, ["movie_key", "chart_date"])
-        stray = [k for k in (*self.ratings, *self.not_found) if k not in self.box_by_key]
-        stray += [row_key(r) for r in self.skipped if self.match_key(r) is None]
-        if stray:
-            print(f"WARNING: {len(stray)} movie(s) in the output files aren't in {INPUT_PATH.name}; "
+        stray = {
+            RATINGS_PATH.name: sum(1 for k in self.ratings if k not in self.box_by_key),
+            NOT_FOUND_PATH.name: sum(1 for k in self.not_found if k not in self.box_by_key),
+            SKIPPED_PATH.name: sum(1 for r in self.skipped if self.match_key(r) is None),
+        }
+        if any(stray.values()):
+            counts = ", ".join(f"{n} in {name}" for name, n in stray.items() if n)
+            print(f"WARNING: some movies aren't in {INPUT_PATH.name} ({counts}); "
                   "is INPUT_PATH the file these were made from?")
 
     def match_key(self, row: dict) -> Key | None:
         """The box office key for a row from skipped.csv, or None if there isn't one.
 
         Tries the exact key first. If a spreadsheet changed the chart_date, the
-        movie_key alone is enough when it is unique, else the date is read leniently.
+        movie_key alone is enough when it is unique. A movie that appears on more
+        than one chart date is matched by reading the date every way it could mean.
         """
         key = row_key(row)
         if key in self.box_by_key:
@@ -413,8 +431,16 @@ class Data:
         candidates = self.keys_by_movie_key.get(row["movie_key"].strip(), [])
         if len(candidates) == 1:
             return candidates[0]
-        date_text = normalize_date(row["chart_date"])
-        return next((k for k in candidates if k[1] == date_text), None)
+        readings = date_readings(row["chart_date"])
+        matches = [k for k in candidates if k[1] in readings]
+        return matches[0] if len(matches) == 1 else None
+
+    def why_unmatched(self, row: dict) -> str:
+        candidates = self.keys_by_movie_key.get(row["movie_key"].strip(), [])
+        if not candidates:
+            return f"no movie with movie_key {row['movie_key']!r} in {INPUT_PATH.name}"
+        dates = ", ".join(k[1] for k in candidates)
+        return f"{len(candidates)} entries with this movie_key (chart dates {dates}); couldn't tell which one {row['chart_date']!r} means"
 
     def known_keys(self) -> set[Key]:
         skipped = (self.match_key(row) for row in self.skipped)
@@ -486,7 +512,7 @@ def confirm_give_up(rows: list[dict]) -> None:
     print(f"{len(rows)} not-found movie(s) in {SKIPPED_PATH.name} have no imdb_id and will be")
     print(f"given up on for good (they move to {NOT_FOUND_PATH.name}):")
     for row in rows[:15]:
-        print(f"  - {row['movie_name']}")
+        print(f"  - {label(row)}")
     if len(rows) > 15:
         print(f"  ... and {len(rows) - 15} more")
     try:
@@ -504,10 +530,12 @@ def check_skipped_ids(data: Data) -> None:
     unmatched = [r for r in data.skipped if r["imdb_id"].strip() and data.match_key(r) is None]
     if not unmatched:
         return
-    print(f"{len(unmatched)} row(s) in {SKIPPED_PATH.name} have an imdb_id but don't match any movie in "
-          f"{INPUT_PATH.name} (matched on movie_key and chart_date), for example:")
-    for row in unmatched[:5]:
-        print(f"  - {row['movie_name']!r}: movie_key={row['movie_key']!r}, chart_date={row['chart_date']!r}")
+    print(f"{len(unmatched)} row(s) in {SKIPPED_PATH.name} have an imdb_id but can't be matched to a movie in "
+          f"{INPUT_PATH.name} (by movie_key and chart_date):")
+    for row in unmatched[:30]:
+        print(f"  - {label(row)!r} {row['imdb_id'].strip()}: {data.why_unmatched(row)}")
+    if len(unmatched) > 30:
+        print(f"  ... and {len(unmatched) - 30} more")
     sys.exit("Nothing was changed and no requests were made. Make sure movie_key and chart_date "
              "weren't altered when you edited the file (spreadsheets often reformat them), and "
              "that INPUT_PATH is the file these rows came from.")
@@ -528,33 +556,37 @@ def review_skipped(data: Data, client: OmdbClient) -> None:
         if row["imdb_id"].strip():
             id_rows.append(row)  # unmatched ones were ruled out by check_skipped_ids
         elif key is None:
-            print(f"  ignoring {row['movie_name']}: not in {INPUT_PATH.name}")
+            print(f"  ignoring {label(row)}: not in {INPUT_PATH.name}")
         elif row["reason"] == REASON_SUSPICIOUS:
             if not wants_keep(row):
                 data.ratings.pop(key, None)
                 data.not_found[key] = not_found_row(data.box_by_key[key], REASON_WRONG_MATCH)
-                print(f"  removed wrong match: {row['movie_name']}")
+                print(f"  removed wrong match: {label(row)}")
         else:
             data.not_found[key] = not_found_row(data.box_by_key[key], REASON_NOT_FOUND)
     data.skipped = list(id_rows)  # rows that need a request stay until they succeed
 
     if id_rows:
         print(f"  looking up {len(id_rows)} movie(s) by IMDb ID")
+    results: dict[str, tuple[dict | None, str]] = {}  # ID -> (data, OMDb's error); repeats cost no request
     for row in id_rows:
         text = row["imdb_id"].strip()
         imdb_id = extract_imdb_id(text)
         if imdb_id is None:
-            print(f"  {row['movie_name']}: couldn't read an IMDb ID from {text!r} (left in {SKIPPED_PATH.name})")
+            print(f"  {label(row)}: couldn't read an IMDb ID from {text!r} (left in {SKIPPED_PATH.name})")
             continue
-        found = client.lookup_id(imdb_id)
+        if imdb_id not in results:
+            data_for_id = client.lookup_id(imdb_id)
+            results[imdb_id] = (data_for_id, "" if data_for_id else client.last_error)
+        found, error = results[imdb_id]
         if found is None:
-            print(f"  {row['movie_name']}: {imdb_id} -> OMDb said {client.last_error!r} (left in {SKIPPED_PATH.name})")
+            print(f"  {label(row)}: {imdb_id} -> OMDb said {error!r} (left in {SKIPPED_PATH.name})")
             continue
         key = data.match_key(row)
         data.ratings[key] = make_ratings_row(data.box_by_key[key], found)
         data.not_found.pop(key, None)
         data.skipped.remove(row)
-        print(f"  added by ID: {row['movie_name']} -> {imdb_id} ({found.get('Title', '?')})")
+        print(f"  added by ID: {label(row)} -> {imdb_id} ({found.get('Title', '?')})")
 
 
 # ---------------------------------------------------------------------------
@@ -602,11 +634,11 @@ def print_summary(reason, client, started, counts, eligible, data, flagged_rows)
     if new_missed:
         print(f"\nNot found this run ({len(new_missed)}):")
         for row in new_missed:
-            print(f"  - {row['movie_name']} ({row['year']})")
+            print(f"  - {label(row)} ({row['year']})")
     if new_suspicious:
         print(f"\nSuspicious matches this run ({len(new_suspicious)}):")
         for row in new_suspicious:
-            print(f"  - {row['movie_name']} ({row['year']}): {row['detail']}")
+            print(f"  - {label(row)} ({row['year']}): {row['detail']}")
     if data.skipped:
         print(f"\n{len(data.skipped)} row(s) in {SKIPPED_PATH.name} to review before the next run "
               "(fill in imdb_id, or set keep = FALSE on a suspicious match).")
@@ -679,7 +711,7 @@ def main() -> int:
             counts["processed"] += 1
             print(
                 progress_line(already + counts["processed"], len(eligible), client, started,
-                              box["movie_name"], movie_year(box), outcome),
+                              label(box), movie_year(box), outcome),
                 flush=True,
             )
             if counts["processed"] % SAVE_EVERY == 0:
