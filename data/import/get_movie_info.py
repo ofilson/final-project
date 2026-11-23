@@ -57,10 +57,16 @@ from dotenv import load_dotenv
 
 DATA_DIR = Path(__file__).resolve().parent.parent
 
+def data_file(name: str) -> Path:
+    """data/<name>, or data/sample_data/sample_<name> when IS_SAMPLE_RUN is True."""
+    return DATA_DIR / "sample_data" / f"sample_{name}" if IS_SAMPLE_RUN else DATA_DIR / name
+
+
 # --- Settings: edit these before a run ---------------------------------------
-MOVIE_DATA_PATH = DATA_DIR / "movie_data.csv"  # or DATA_DIR / "sample_movie_data.csv"
-INFO_PATH = DATA_DIR / "info.csv"  # e.g. DATA_DIR / "sample_info.csv"
-NOT_FOUND_PATH = DATA_DIR / "tmdb_not_found.csv"  # e.g. DATA_DIR / "sample_tmdb_not_found.csv"
+IS_SAMPLE_RUN = False  # True: read and write the sample files (data/sample_data/sample_<name>) instead of the real ones
+MOVIE_DATA_PATH = data_file("movie_data.csv")
+INFO_PATH = data_file("info.csv")
+NOT_FOUND_PATH = data_file("tmdb_not_found.csv")
 MAX_MOVIES = None  # look up at most this many movies per run; e.g. 10 for a trial run
 MAX_CAST = 5  # actors per movie
 MAX_PRODUCERS = 5
