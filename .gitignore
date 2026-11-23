@@ -9,4 +9,4 @@ data/not-found.csv
 data/ratings.csv
 data/skipped.csv
 data/info.csv
-data/info-not-found.csv
+data/tmdb_not_found.csv

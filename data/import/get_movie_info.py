@@ -27,10 +27,11 @@ What is collected for each movie:
                languages, production companies and countries, collection
                (franchise), budget, tagline, overview, TMDB and IMDb IDs
     People     top MAX_CAST actors (in billing order), directors, up to
-               MAX_PRODUCERS producers, composers, up to MAX_WRITERS writers.
+               MAX_PRODUCERS producers, composers, up to MAX_WRITERS writers,
+               cinematographers and editors.
                Each has a names column and an _ids column (TMDB person IDs, in
                the same order) so people can be joined to other data later.
-    Keywords   up to MAX_KEYWORDS of TMDB's keyword tags
+    Keywords   all of TMDB's keyword tags for the movie (it doesn't rank them)
 
 Lists are written in one cell, separated by "|" (names can contain commas).
 
@@ -59,12 +60,11 @@ DATA_DIR = Path(__file__).resolve().parent.parent
 # --- Settings: edit these before a run ---------------------------------------
 MOVIE_DATA_PATH = DATA_DIR / "movie_data.csv"  # or DATA_DIR / "sample_movie_data.csv"
 INFO_PATH = DATA_DIR / "info.csv"  # e.g. DATA_DIR / "sample_info.csv"
-NOT_FOUND_PATH = DATA_DIR / "info-not-found.csv"  # e.g. DATA_DIR / "sample_info-not-found.csv"
+NOT_FOUND_PATH = DATA_DIR / "tmdb_not_found.csv"  # e.g. DATA_DIR / "sample_tmdb_not_found.csv"
 MAX_MOVIES = None  # look up at most this many movies per run; e.g. 10 for a trial run
 MAX_CAST = 5  # actors per movie
 MAX_PRODUCERS = 5
 MAX_WRITERS = 5
-MAX_KEYWORDS = 8
 MAX_YEAR_DIFFERENCE = 1  # a searched movie may be released this many years off the box office year
 # ------------------------------------------------------------------------------
 
@@ -80,6 +80,8 @@ DIRECTOR_JOBS = {"Director"}
 PRODUCER_JOBS = {"Producer"}  # not "Executive Producer", "Co-Producer", ...
 COMPOSER_JOBS = {"Original Music Composer", "Composer"}
 WRITER_JOBS = {"Screenplay", "Writer", "Story", "Teleplay"}
+CINEMATOGRAPHER_JOBS = {"Director of Photography"}
+EDITOR_JOBS = {"Editor"}
 
 IDENTITY_COLUMNS = ["movie_key", "chart_date", "movie_name"]
 INFO_COLUMNS = [
@@ -108,6 +110,10 @@ INFO_COLUMNS = [
     "tmdb_composer_ids",
     "tmdb_writers",
     "tmdb_writer_ids",
+    "tmdb_cinematographers",
+    "tmdb_cinematographer_ids",
+    "tmdb_editors",
+    "tmdb_editor_ids",
     "tmdb_tagline",
     "tmdb_overview",
 ]
@@ -330,6 +336,8 @@ def make_info_row(movie: dict, data: dict, method: str) -> dict:
     producer_names, producer_ids = people(crew_with(crew, PRODUCER_JOBS), MAX_PRODUCERS)
     composer_names, composer_ids = people(crew_with(crew, COMPOSER_JOBS))
     writer_names, writer_ids = people(crew_with(crew, WRITER_JOBS), MAX_WRITERS)
+    cinematographer_names, cinematographer_ids = people(crew_with(crew, CINEMATOGRAPHER_JOBS))
+    editor_names, editor_ids = people(crew_with(crew, EDITOR_JOBS))
     keywords = [k["name"] for k in (data.get("keywords") or {}).get("keywords") or [] if k.get("name")]
     collection = data.get("belongs_to_collection") or {}
 
@@ -353,7 +361,7 @@ def make_info_row(movie: dict, data: dict, method: str) -> dict:
         "tmdb_production_countries": joined(c["name"] for c in data.get("production_countries") or []),
         "tmdb_collection": collection.get("name") or "",
         "tmdb_budget": positive(data.get("budget")),
-        "tmdb_keywords": joined(keywords[:MAX_KEYWORDS]),
+        "tmdb_keywords": joined(keywords),
         "tmdb_cast": cast_names,
         "tmdb_cast_ids": cast_ids,
         "tmdb_directors": director_names,
@@ -364,6 +372,10 @@ def make_info_row(movie: dict, data: dict, method: str) -> dict:
         "tmdb_composer_ids": composer_ids,
         "tmdb_writers": writer_names,
         "tmdb_writer_ids": writer_ids,
+        "tmdb_cinematographers": cinematographer_names,
+        "tmdb_cinematographer_ids": cinematographer_ids,
+        "tmdb_editors": editor_names,
+        "tmdb_editor_ids": editor_ids,
         "tmdb_tagline": " ".join((data.get("tagline") or "").split()),
         "tmdb_overview": " ".join((data.get("overview") or "").split()),
     }
