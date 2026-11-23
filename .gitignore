@@ -8,3 +8,5 @@ data/movie_data.csv
 data/not-found.csv
 data/ratings.csv
 data/skipped.csv
+data/info.csv
+data/tmdb_not_found.csv
