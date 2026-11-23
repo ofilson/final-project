@@ -62,12 +62,18 @@ from dotenv import load_dotenv
 
 DATA_DIR = Path(__file__).resolve().parent.parent
 
+def data_file(name: str) -> Path:
+    """data/<name>, or data/sample_data/sample_<name> when IS_SAMPLE_RUN is True."""
+    return DATA_DIR / "sample_data" / f"sample_{name}" if IS_SAMPLE_RUN else DATA_DIR / name
+
+
 # --- Settings: edit these before a run ---------------------------------------
-INPUT_PATH = DATA_DIR / "box_office.csv"  # or DATA_DIR / "sample_box_office.csv"
-RATINGS_PATH = DATA_DIR / "ratings.csv"  # e.g. DATA_DIR / "sample_ratings.csv"
-MOVIE_DATA_PATH = DATA_DIR / "movie_data.csv"  # e.g. DATA_DIR / "sample_movie_data.csv"
-SKIPPED_PATH = DATA_DIR / "skipped.csv"  # e.g. DATA_DIR / "sample_skipped.csv"
-NOT_FOUND_PATH = DATA_DIR / "not-found.csv"  # e.g. DATA_DIR / "sample_not-found.csv"
+IS_SAMPLE_RUN = False  # True: read and write the sample files (data/sample_data/sample_<name>) instead of the real ones
+INPUT_PATH = data_file("box_office.csv")
+RATINGS_PATH = data_file("ratings.csv")
+MOVIE_DATA_PATH = data_file("movie_data.csv")
+SKIPPED_PATH = data_file("skipped.csv")
+NOT_FOUND_PATH = data_file("not-found.csv")
 MIN_BOX_OFFICE = 500_000  # movies below this inflation-adjusted domestic total aren't looked up
 SUSPICIOUS_DAYS = 200  # flag a match released more than this many days after its chart date
 MAX_ATTEMPTS = 25  # most requests spent on one movie before calling it not found

@@ -31,6 +31,11 @@ logger = logging.getLogger(__name__)
 
 SITE_URL = "https://www.the-numbers.com"
 
+DATA_DIR = Path(__file__).resolve().parent.parent
+
+# True: write the sample file (data/sample_data/sample_box_office.csv) instead of the real box_office.csv.
+IS_SAMPLE_RUN = False
+
 # The scrape starts at START_URL and follows each chart's "previous weekend" link.
 START_URL = SITE_URL + "/box-office-chart/weekend/2026/11/06"
 # It stops when it reaches this year, so charts in STOP_YEAR are NOT scraped.
@@ -38,7 +43,9 @@ START_URL = SITE_URL + "/box-office-chart/weekend/2026/11/06"
 STOP_YEAR = 1999
 
 MAX_CONSECUTIVE_FAILURES = 5  # stop instead of hammering the site if it keeps failing
-OUTPUT_PATH = Path(__file__).parent / "box_office.csv"
+OUTPUT_PATH = (
+    DATA_DIR / "sample_data" / "sample_box_office.csv" if IS_SAMPLE_RUN else Path(__file__).parent / "box_office.csv"
+)
 CACHE_DIR = Path(__file__).parent / "cache"  # cleared after every weekend
 HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; final-project-scraper/0.1)"}
 REQUEST_DELAY_SECONDS = 1.0  # pause between requests to be polite to the server

@@ -57,10 +57,16 @@ from dotenv import load_dotenv
 
 DATA_DIR = Path(__file__).resolve().parent.parent
 
+def data_file(name: str) -> Path:
+    """data/<name>, or data/sample_data/sample_<name> when IS_SAMPLE_RUN is True."""
+    return DATA_DIR / "sample_data" / f"sample_{name}" if IS_SAMPLE_RUN else DATA_DIR / name
+
+
 # --- Settings: edit these before a run ---------------------------------------
-MOVIE_DATA_PATH = DATA_DIR / "movie_data.csv"  # or DATA_DIR / "sample_movie_data.csv"
-INFO_PATH = DATA_DIR / "info.csv"  # e.g. DATA_DIR / "sample_info.csv"
-NOT_FOUND_PATH = DATA_DIR / "tmdb_not_found.csv"  # e.g. DATA_DIR / "sample_tmdb_not_found.csv"
+IS_SAMPLE_RUN = False  # True: read and write the sample files (data/sample_data/sample_<name>) instead of the real ones
+MOVIE_DATA_PATH = data_file("movie_data.csv")
+INFO_PATH = data_file("info.csv")
+NOT_FOUND_PATH = data_file("tmdb_not_found.csv")
 MAX_MOVIES = None  # look up at most this many movies per run; e.g. 10 for a trial run
 MAX_CAST = 5  # actors per movie
 MAX_PRODUCERS = 5
@@ -75,16 +81,13 @@ MAX_RETRIES = 4  # for rate limiting (429), server errors and dropped connection
 SAVE_EVERY = 25  # movies between saves (a save also happens on exit)
 LIST_SEPARATOR = "|"
 
-# Job titles (in TMDB's crew list) that count for each role. When a movie has more
-# people than the MAX_ limit, people with earlier jobs in each tuple are kept first.
-DIRECTOR_JOBS = ("Director",)
-PRODUCER_JOBS = (
-    "Producer", "Executive Producer", "Co-Producer", "Co-Executive Producer", "Associate Producer", "Line Producer",
-)
-COMPOSER_JOBS = ("Original Music Composer", "Composer")
-WRITER_JOBS = ("Screenplay", "Writer", "Story", "Teleplay")
-CINEMATOGRAPHER_JOBS = ("Director of Photography",)
-EDITOR_JOBS = ("Editor",)
+# Job titles (in TMDB's crew list) that count for each role.
+DIRECTOR_JOBS = {"Director"}
+PRODUCER_JOBS = {"Producer"}  # not "Executive Producer", "Co-Producer", ...
+COMPOSER_JOBS = {"Original Music Composer", "Composer"}
+WRITER_JOBS = {"Screenplay", "Writer", "Story", "Teleplay"}
+CINEMATOGRAPHER_JOBS = {"Director of Photography"}
+EDITOR_JOBS = {"Editor"}
 
 IDENTITY_COLUMNS = ["movie_key", "chart_date", "movie_name"]
 INFO_COLUMNS = [
@@ -326,11 +329,8 @@ def people(entries: list[dict], limit: int | None = None) -> tuple[str, str]:
     return joined(names), joined(ids)
 
 
-def crew_with(crew: list[dict], jobs: tuple[str, ...]) -> list[dict]:
-    """People whose job is in jobs, earlier jobs first (TMDB's order is kept within a job)."""
-    rank = {job: i for i, job in enumerate(jobs)}
-    return sorted((p for p in crew if p.get("job") in rank), key=lambda p: rank[p["job"]])
-
+def crew_with(crew: list[dict], jobs: set[str]) -> list[dict]:
+    return [person for person in crew if person.get("job") in jobs]
 
 
 def make_info_row(movie: dict, data: dict, method: str) -> dict:
