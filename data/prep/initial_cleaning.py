@@ -341,7 +341,7 @@ def clean(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, pd.Series]:
         omdb_runtime = running_minutes(df["omdb_runtime"])
     else:  # older movie_data.csv files (e.g. the sample) don't have it
         omdb_runtime = pd.Series(float("nan"), index=df.index)
-    running_time = omdb_runtime.fillna(numbers_runtime).fillna(tmdb_runtime)
+    running_time = omdb_runtime.astype(float).fillna(numbers_runtime.astype(float)).fillna(tmdb_runtime.astype(float))
     runtime_source = pd.Series("tmdb", index=df.index).where(tmdb_runtime.notna(), "none")
     runtime_source = runtime_source.mask(numbers_runtime.notna(), "the-numbers").mask(omdb_runtime.notna(), "omdb")
     print("Runtime source:", runtime_source.value_counts().to_dict())
