@@ -10,6 +10,14 @@ How to use it:
     1. Run this script. It writes REVIEW_PATH (match_review.csv): one row per
        flagged movie, with what each source says (runtime, genre, budget, ...) and
        the best TMDB match it could find by searching (the suggested_ columns).
+       "row" is the row number in a spreadsheet (the header is row 1) and
+       "check" says what the row most likely needs, most urgent first:
+         use suggestion: OMDb wrong   TMDB is right, OMDb matched another title
+         use suggestion: wrong movie  both matched another title; the suggestion fits
+         look up by hand              likely wrong, and no better match was found
+         check suggestion             a suggestion that isn't clearly better
+         probably fine                usually The Numbers' runtime is just off
+       Open it as comma-separated, UTF-8. Save it back as CSV with the same columns.
     2. Edit the file. For each movie that is wrong, either
          - set use_suggestion to TRUE to take the suggested ids, or
          - fill in new_imdb_id and/or new_tmdb_id yourself (an id or a URL).
@@ -80,17 +88,26 @@ NONE = "none"  # typed into new_imdb_id / new_tmdb_id: remove that source's data
 FROM_IMDB = "from imdb"  # internal: redo the TMDB match from the new IMDb id
 
 SHOWN_COLUMNS = [  # rewritten from the current data on every run
-    "movie_name", "chart_date", "movie_key", "status", "reason",
-    "numbers_runtime", "numbers_genre", "numbers_budget",
-    "imdb_id", "omdb_runtime", "omdb_genre",
-    "tmdb_id", "tmdb_title", "tmdb_year", "tmdb_runtime", "tmdb_genres", "tmdb_budget",
+    "row", "check", "status", "movie_name", "chart_date", "reason",
+    "numbers_runtime", "omdb_runtime", "tmdb_runtime", "omdb_genre", "tmdb_title", "tmdb_year",
 ]
 SUGGESTION_COLUMNS = [  # searched for once per movie
-    "suggested_imdb_id", "suggested_tmdb_id", "suggested_title", "suggested_year",
-    "suggested_runtime", "suggested_genres", "suggested_budget", "suggestion_notes",
+    "suggested_title", "suggested_year", "suggested_runtime",
+    "suggested_imdb_id", "suggested_tmdb_id", "suggestion_notes",
 ]
 YOUR_COLUMNS = ["use_suggestion", "new_imdb_id", "new_tmdb_id", "note"]
-REVIEW_FIELDNAMES = [*SHOWN_COLUMNS, *SUGGESTION_COLUMNS, *YOUR_COLUMNS]
+# movie_key goes last: the script needs it to find the movie, but you don't need to read it.
+REVIEW_FIELDNAMES = [*SHOWN_COLUMNS, *SUGGESTION_COLUMNS, *YOUR_COLUMNS, "movie_key"]
+
+# The check column, from most to least urgent.
+CHECK_OMDB_WRONG = "use suggestion: OMDb wrong"  # TMDB is right; OMDb matched another title
+CHECK_WRONG_MOVIE = "use suggestion: wrong movie"  # the suggestion fits far better than the current match
+CHECK_BY_HAND = "look up by hand"  # likely wrong, and the search found nothing better
+CHECK_SUGGESTION = "check suggestion"  # there is a suggestion, but it isn't clearly better
+CHECK_FINE = "probably fine"  # usually just The Numbers' runtime being off
+STRONG_SUGGESTION_SCORE = 6  # a suggestion needs at least this score to be marked "use suggestion"
+WEAK_CURRENT_SCORE = 3  # ... and the current match at most this one
+CURRENT_BY_HAND_SCORE = 1  # with no suggestion, a current match scoring this or less is "look up by hand"
 
 OMDB_DATA_COLUMNS = [c for c in [*omdb.OMDB_COLUMNS, *omdb.OMDB_FIELD_COLUMNS] if c != "year"]
 
@@ -415,7 +432,7 @@ def suggest(client: "tmdb.TmdbClient", movie: dict, current_tmdb_id: str, curren
 
     best_imdb = (best.get("imdb_id") or "").lower()
     if best_score < MIN_SUGGESTION_SCORE:
-        return {"suggestion_notes": f"no good match found (best scores {best_score}; {current_text})"}
+        return {"suggestion_notes": f"no good match found (best scores {best_score}, {current_text})"}
     if str(best["id"]) == current_tmdb_id and best_imdb in ("", current_imdb_id):
         return {"suggestion_notes": f"current match is the best TMDB result (scores {best_score})"}
     return {
@@ -424,10 +441,37 @@ def suggest(client: "tmdb.TmdbClient", movie: dict, current_tmdb_id: str, curren
         "suggested_title": best.get("title") or "",
         "suggested_year": str(tmdb.release_year(best) or ""),
         "suggested_runtime": str(best.get("runtime") or ""),
-        "suggested_genres": tmdb.joined(g["name"] for g in best.get("genres") or []),
-        "suggested_budget": str(best.get("budget") or ""),
-        "suggestion_notes": f"score {best_score}: {'; '.join(best_why)} ({current_text})",
+        "suggestion_notes": f"score {best_score}: {', '.join(best_why)} ({current_text})",
     }
+
+
+def note_score(notes: str, pattern: str) -> int | None:
+    match = re.search(pattern, notes or "")
+    return int(match.group(1)) if match else None
+
+
+def check(files: Files, key: Key, row: dict) -> str:
+    """How urgent a review row is (see the CHECK_ constants)."""
+    notes = row["suggestion_notes"]
+    if not notes.strip():
+        return "not searched yet (rerun)"
+    suggestion_score = note_score(notes, r"^score (-?\d+)")
+    current_score = note_score(notes, r"current match scores (-?\d+)")
+    if current_score is None:  # "current match is the best TMDB result (scores N)"
+        current_score = note_score(notes, r"best TMDB result \(scores (-?\d+)\)")
+    ids_differ = "IMDb id" in row["reason"]
+    suggested_tmdb = row["suggested_tmdb_id"].strip()
+
+    if suggested_tmdb and row["suggested_imdb_id"].strip():
+        if ids_differ and suggested_tmdb == files.current_tmdb_id(key):
+            return CHECK_OMDB_WRONG
+        if ((suggestion_score or 0) >= STRONG_SUGGESTION_SCORE and current_score is not None
+                and current_score <= WEAK_CURRENT_SCORE):
+            return CHECK_WRONG_MOVIE
+        return CHECK_SUGGESTION
+    if ids_differ or (current_score is not None and current_score <= CURRENT_BY_HAND_SCORE):
+        return CHECK_BY_HAND
+    return CHECK_FINE
 
 
 # ---------------------------------------------------------------------------
@@ -444,25 +488,24 @@ def flag_reasons(files: Files) -> dict[Key, str]:
 def shown_values(files: Files, key: Key, reason: str) -> dict:
     movie, rating, info = files.by_key[key], files.ratings.get(key, {}), files.info.get(key, {})
     runtime = minutes(movie.get("running_time", ""))
-    budget = dollars(movie.get("production_budget", ""))
     return {
         "movie_name": movie["movie_name"],
         "chart_date": key[1],
         "movie_key": key[0],
         "reason": reason,
         "numbers_runtime": str(runtime or ""),
-        "numbers_genre": " / ".join(v for v in (movie.get("genre", ""), movie.get("subgenre", "")) if v),
-        "numbers_budget": str(budget or ""),
-        "imdb_id": rating.get("imdb_id", movie.get("imdb_id", "")),
         "omdb_runtime": rating.get("omdb_runtime", ""),
+        "tmdb_runtime": info.get("tmdb_runtime", ""),
         "omdb_genre": rating.get("omdb_genre", ""),
-        "tmdb_id": info.get("tmdb_id", ""),
         "tmdb_title": info.get("tmdb_title", ""),
         "tmdb_year": info.get("tmdb_release_date", "")[:4],
-        "tmdb_runtime": info.get("tmdb_runtime", ""),
-        "tmdb_genres": info.get("tmdb_genres", ""),
-        "tmdb_budget": info.get("tmdb_budget", ""),
     }
+
+
+def no_semicolons(row: dict) -> dict:
+    """Some spreadsheets split CSV cells on ";" as well as ",", which shifts every
+    later cell into the wrong column, so none are written."""
+    return {name: str(value).replace(";", ",") for name, value in row.items()}
 
 
 def status(files: Files, key: Key, row: dict, reason: str, error: str | None) -> str:
@@ -477,7 +520,7 @@ def status(files: Files, key: Key, row: dict, reason: str, error: str | None) ->
         return f"error: {problem}"
     if not done:
         return "pending (rerun to apply)"
-    return "fixed; still flagged" if reason else "fixed"
+    return "fixed, still flagged" if reason else "fixed"
 
 
 def read_review(files: Files) -> tuple[dict[Key, dict], list[dict]]:
@@ -527,7 +570,7 @@ def main() -> int:
 
     # 2. Rebuild the review file from the (fixed) data.
     reasons = flag_reasons(files)
-    rows, to_suggest = [], []
+    rows, row_keys, to_suggest = [], [], []
     for movie in files.movies:
         key = row_key(movie)
         row, reason = review.get(key), reasons.get(key, "")
@@ -540,6 +583,7 @@ def main() -> int:
         if reason and not row["suggestion_notes"].strip():
             to_suggest.append((key, row))
         rows.append(row)
+        row_keys.append(key)
 
     # 3. Search for suggestions for newly flagged movies.
     if to_suggest:
@@ -553,9 +597,17 @@ def main() -> int:
         except tmdb.TmdbError as error:
             print(f"Stopped searching: {error}. Rerun to search for the rest.")
 
-    tmdb.write_csv(REVIEW_PATH, REVIEW_FIELDNAMES, rows + stray)
-    statuses = pd.Series([r["status"].split(":")[0].split(";")[0] for r in rows + stray]).value_counts().to_dict()
-    print(f"\n{fixed} movie(s) fixed this run. Wrote {REVIEW_PATH}: {len(rows) + len(stray)} row(s) {statuses}")
+    for key, row in zip(row_keys, rows):
+        row["check"] = check(files, key, row)
+    for number, row in enumerate(rows + stray, start=2):  # row 1 is the header
+        row["row"] = str(number)
+    tmdb.write_csv(REVIEW_PATH, REVIEW_FIELDNAMES, [no_semicolons(r) for r in rows + stray])
+
+    statuses = pd.Series([r["status"].split(":")[0].split(",")[0] for r in rows + stray]).value_counts().to_dict()
+    checks = pd.Series([r["check"] for r in rows]).value_counts().to_dict()
+    print(f"\n{fixed} movie(s) fixed this run. Wrote {REVIEW_PATH}: {len(rows) + len(stray)} row(s)")
+    print(f"  status: {statuses}")
+    print(f"  check:  {checks}")
     if errors or stray:
         print("Rows with status \"error\" need another look.")
     return 1 if errors or stray else 0

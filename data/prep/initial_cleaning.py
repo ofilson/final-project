@@ -308,7 +308,7 @@ def tmdb_suspect_reasons(imdb_id: pd.Series, tmdb_imdb_id: pd.Series, numbers_ru
         ids_differ, "")
     runtime_text = ("runtime " + numbers_runtime.astype("Int64").astype("string") + " vs TMDB's "
                     + tmdb_runtime.astype("Int64").astype("string") + " min").where(runtime_off, "")
-    separator = ((id_text != "") & (runtime_text != "")).map({True: "; ", False: ""})
+    separator = ((id_text != "") & (runtime_text != "")).map({True: ", ", False: ""})
     return id_text + separator + runtime_text
 
 
