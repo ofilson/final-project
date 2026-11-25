@@ -20,7 +20,11 @@ What changes (columns not listed are kept as they are, in the same order):
                  avg_theater_run (weeks).
     Rating       just the rating: G, PG, PG-13, R, NC-17 or NR. TV and old
                  ratings are mapped to the closest one (TV-MA -> R, ...).
-    Runtime      running_time in minutes, falling back to tmdb_runtime.
+    Runtime      running_time in minutes: OMDb's runtime (omdb_runtime), else The
+                 Numbers' running_time, else tmdb_runtime. The Numbers' runtime
+                 is often wrong (Tenet: 110 instead of 150). It is still the one
+                 compared for tmdb_suspect_match, because TMDB is usually found
+                 from OMDb's IMDb id, so OMDb and TMDB agree even on a wrong match.
     Lists        list columns become JSON arrays, e.g. ["Action", "Drama"]
                  (read back with json.loads). An empty list is [].
     Awards       awards becomes awards_score: 0.2 per nomination + 0.8 per win.
@@ -97,6 +101,7 @@ DROPPED_COLUMNS = [
     "tmdb_overview",
     "tmdb_budget",  # used as the backup for production_budget
     "tmdb_runtime",  # used as the backup for running_time
+    "omdb_runtime",  # used for running_time
 ]
 
 # The Numbers separates list items with ", ", TMDB (get_movie_info.py) with "|".
@@ -332,7 +337,14 @@ def clean(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, pd.Series]:
 
     numbers_runtime = running_minutes(df["running_time"])
     tmdb_runtime = first_number(df["tmdb_runtime"])
-    running_time = numbers_runtime.fillna(tmdb_runtime)
+    if "omdb_runtime" in df.columns:
+        omdb_runtime = running_minutes(df["omdb_runtime"])
+    else:  # older movie_data.csv files (e.g. the sample) don't have it
+        omdb_runtime = pd.Series(float("nan"), index=df.index)
+    running_time = omdb_runtime.fillna(numbers_runtime).fillna(tmdb_runtime)
+    runtime_source = pd.Series("tmdb", index=df.index).where(tmdb_runtime.notna(), "none")
+    runtime_source = runtime_source.mask(numbers_runtime.notna(), "the-numbers").mask(omdb_runtime.notna(), "omdb")
+    print("Runtime source:", runtime_source.value_counts().to_dict())
 
     suspect = tmdb_suspect_reasons(df["imdb_id"], df["tmdb_imdb_id"], numbers_runtime, tmdb_runtime)
     scraped = pd.to_datetime(df["scraped_at"], errors="coerce").fillna(pd.Timestamp.today().normalize())
