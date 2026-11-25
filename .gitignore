@@ -6,6 +6,9 @@ data/web-scrapers/box_office.csv
 data/box_office.csv
 data/movie_data.csv
 data/movie_data_cleaned.csv
+data/match_review.csv
+data/backups/
+data/sample_data/backups/
 data/not-found.csv
 data/ratings.csv
 data/skipped.csv

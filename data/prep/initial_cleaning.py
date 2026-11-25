@@ -30,7 +30,8 @@ What changes (columns not listed are kept as they are, in the same order):
                  tmdb_suspect_match (after tmdb_id): True when TMDB's IMDb id
                  differs from imdb_id, or TMDB's runtime is more than
                  TMDB_RUNTIME_TOLERANCE minutes off The Numbers'. The tmdb_
-                 columns of those rows may describe the wrong movie.
+                 columns of those rows may describe the wrong movie. Review
+                 and fix them with data/import/fix_matches.py.
     Dropped      scraped_at, detail_url, tmdb_title (movie_name is kept), released,
                  tmdb_release_date, languages, production_companies,
                  production_countries, tmdb_match, tmdb_imdb_id, tmdb_tagline,
