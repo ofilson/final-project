@@ -24,7 +24,14 @@ What changes (columns not listed are kept as they are, in the same order):
     Lists        list columns become JSON arrays, e.g. ["Action", "Drama"]
                  (read back with json.loads). An empty list is [].
     Awards       awards becomes awards_score: 0.2 per nomination + 0.8 per win.
-    Dropped      detail_url, tmdb_title (movie_name is kept), released,
+    Flags        still_in_release (replaces scraped_at): True when the movie
+                 opened less than STILL_IN_RELEASE_WEEKS before it was scraped,
+                 so its box office (and budget_multiplier) may still grow.
+                 tmdb_suspect_match (after tmdb_id): True when TMDB's IMDb id
+                 differs from imdb_id, or TMDB's runtime is more than
+                 TMDB_RUNTIME_TOLERANCE minutes off The Numbers'. The tmdb_
+                 columns of those rows may describe the wrong movie.
+    Dropped      scraped_at, detail_url, tmdb_title (movie_name is kept), released,
                  tmdb_release_date, languages, production_companies,
                  production_countries, tmdb_match, tmdb_imdb_id, tmdb_tagline,
                  tmdb_overview, plus the columns replaced above.
@@ -71,6 +78,8 @@ WIDE_RELEASE_SHARE = 0.9  # opening theaters / max theaters at or above this cou
 MIN_MOVIES_FOR_FACTOR = 5  # fewer wide releases than this in a year: use all of that year's movies
 NOMINATION_POINTS = 0.2
 WIN_POINTS = 0.8
+STILL_IN_RELEASE_WEEKS = 12  # opened fewer weeks than this before scraped_at: flagged still_in_release
+TMDB_RUNTIME_TOLERANCE = 15  # minutes; a bigger runtime difference flags tmdb_suspect_match
 # ------------------------------------------------------------------------------
 
 DROPPED_COLUMNS = [
@@ -125,6 +134,10 @@ PIPE_ID_LIST_COLUMNS = [
 REQUIRED_COLUMNS = [
     "movie_key",
     "chart_date",
+    "scraped_at",
+    "imdb_id",
+    "tmdb_id",
+    "tmdb_imdb_id",
     "opening_weekend",
     "legs",
     "production_budget",
@@ -278,8 +291,23 @@ def inflation_factors(years: pd.Series, opening: pd.Series, legs: pd.Series, adj
 # ---------------------------------------------------------------------------
 # Putting it together
 # ---------------------------------------------------------------------------
-def clean(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Return (cleaned data, inflation factor per year)."""
+def tmdb_suspect_reasons(imdb_id: pd.Series, tmdb_imdb_id: pd.Series, numbers_runtime: pd.Series,
+                         tmdb_runtime: pd.Series) -> pd.Series:
+    """Why each row's TMDB match looks wrong; "" when it looks fine."""
+    ids_differ = imdb_id.notna() & tmdb_imdb_id.notna() & (imdb_id.str.lower() != tmdb_imdb_id.str.lower())
+    runtime_gap = (numbers_runtime - tmdb_runtime).abs()
+    runtime_off = (runtime_gap > TMDB_RUNTIME_TOLERANCE).fillna(False)
+
+    id_text = ("IMDb id " + imdb_id.astype("string") + " vs TMDB's " + tmdb_imdb_id.astype("string")).where(
+        ids_differ, "")
+    runtime_text = ("runtime " + numbers_runtime.astype("Int64").astype("string") + " vs TMDB's "
+                    + tmdb_runtime.astype("Int64").astype("string") + " min").where(runtime_off, "")
+    separator = ((id_text != "") & (runtime_text != "")).map({True: "; ", False: ""})
+    return id_text + separator + runtime_text
+
+
+def clean(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, pd.Series]:
+    """Return (cleaned data, inflation factor per year, why each TMDB match looks wrong)."""
     opening = first_number(df["opening_weekend"])
     legs = first_number(df["legs"])
     adjusted_domestic = first_number(df["inflation_adjusted_domestic_box_office"])
@@ -301,10 +329,19 @@ def clean(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     # Both sides in the same dollars, so this equals nominal domestic / nominal budget.
     budget_multiplier = (adjusted_domestic / adjusted_budget).round(2)
 
-    running_time = running_minutes(df["running_time"]).fillna(first_number(df["tmdb_runtime"]))
+    numbers_runtime = running_minutes(df["running_time"])
+    tmdb_runtime = first_number(df["tmdb_runtime"])
+    running_time = numbers_runtime.fillna(tmdb_runtime)
+
+    suspect = tmdb_suspect_reasons(df["imdb_id"], df["tmdb_imdb_id"], numbers_runtime, tmdb_runtime)
+    scraped = pd.to_datetime(df["scraped_at"], errors="coerce").fillna(pd.Timestamp.today().normalize())
+    weeks_out = (scraped - pd.to_datetime(df["chart_date"], errors="coerce")).dt.days / 7
+    still_in_release = (weeks_out < STILL_IN_RELEASE_WEEKS).astype("boolean").mask(weeks_out.isna())
 
     # Each input column -> the column(s) that replace it, in the same position.
     replacements: dict[str, dict[str, pd.Series]] = {
+        "scraped_at": {"still_in_release": still_in_release},
+        "tmdb_id": {"tmdb_id": df["tmdb_id"], "tmdb_suspect_match": suspect != ""},
         "opening_weekend": {"inflation_adjusted_opening_weekend": adjusted_opening.astype("Int64")},
         "legs": {"legs": legs},
         "production_budget": {
@@ -335,10 +372,10 @@ def clean(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
         if name in DROPPED_COLUMNS:
             continue
         columns.update(replacements.get(name, {name: df[name]}))
-    return pd.DataFrame(columns, index=df.index), factors
+    return pd.DataFrame(columns, index=df.index), factors, suspect
 
 
-def print_summary(raw: pd.DataFrame, cleaned: pd.DataFrame, factors: pd.DataFrame) -> None:
+def print_summary(raw: pd.DataFrame, cleaned: pd.DataFrame, factors: pd.DataFrame, suspect: pd.Series) -> None:
     print(f"{len(cleaned):,} rows, {len(raw.columns)} columns in, {len(cleaned.columns)} out")
     print(f"Dropped: {', '.join(c for c in raw.columns if c not in cleaned.columns)}")
     print(f"Added:   {', '.join(c for c in cleaned.columns if c not in raw.columns)}")
@@ -355,6 +392,14 @@ def print_summary(raw: pd.DataFrame, cleaned: pd.DataFrame, factors: pd.DataFram
     if len(unknown):
         print(f"WARNING: {len(unknown)} rating(s) not recognised (left blank): {sorted(unknown.unique())[:10]}")
     print("Running time blank:", int(cleaned["running_time"].isna().sum()))
+    print(f"Still in release (opened under {STILL_IN_RELEASE_WEEKS} weeks before scraping):",
+          int(cleaned["still_in_release"].sum()))
+
+    flagged = suspect[suspect != ""]
+    print(f"\ntmdb_suspect_match: {len(flagged)} movie(s)")
+    for index, reason in flagged.items():
+        print(f"  - {raw.at[index, 'movie_name']} -> TMDB {raw.at[index, 'tmdb_id']} "
+              f"\"{raw.at[index, 'tmdb_title']}\": {reason}")
 
 
 def main() -> int:
@@ -368,11 +413,11 @@ def main() -> int:
     if missing:
         sys.exit(f"{MOVIE_DATA_PATH.name} has no {', '.join(missing)} column(s).")
 
-    cleaned, factors = clean(raw)
+    cleaned, factors, suspect = clean(raw)
     CLEANED_PATH.parent.mkdir(parents=True, exist_ok=True)
-    cleaned.to_csv(CLEANED_PATH, index=False, encoding="utf-8")
+    cleaned.to_csv(CLEANED_PATH, index=False, encoding="utf-8")  # replaces any earlier output
     print(f"Wrote {CLEANED_PATH}\n")
-    print_summary(raw, cleaned, factors)
+    print_summary(raw, cleaned, factors, suspect)
     return 0
 
 
