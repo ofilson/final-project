@@ -18,14 +18,34 @@ What changes (columns not listed are kept as they are, in the same order):
                  office / production budget.
     Theaters     theater_counts becomes opening_theaters, max_theaters and
                  avg_theater_run (weeks).
+    One source   Where sources overlap, one column is kept, filled from the first
+                 source that has a value, plus a <name>_source column saying
+                 which ("the-numbers", "omdb", "tmdb" or "default"; blank if
+                 none had it). The other sources' columns are dropped; they are
+                 still in the import files.
     Rating       just the rating: G, PG, PG-13, R, NC-17 or NR. TV and old
-                 ratings are mapped to the closest one (TV-MA -> R, ...). A
-                 blank rating (none listed) is NR as well.
+                 ratings are mapped to the closest one (TV-MA -> R, ...).
+                 Order: a real MPA rating from The Numbers (rating), then from
+                 OMDb (omdb_rated), then NR from either, then NR by default (no
+                 rating listed means not rated).
     Runtime      running_time in minutes: OMDb's runtime (omdb_runtime), else The
                  Numbers' running_time, else tmdb_runtime. The Numbers' runtime
                  is often wrong (Tenet: 110 instead of 150). It is still the one
                  compared for tmdb_suspect_match, because TMDB is usually found
                  from OMDb's IMDb id, so OMDb and TMDB agree even on a wrong match.
+    Genres       genres: TMDB's genres, else OMDb's mapped to TMDB's names
+                 (Sci-Fi -> Science Fiction; ones TMDB lacks, like Biography,
+                 are left out). genre, subgenre and creative_type (The Numbers'
+                 single labels) are kept as they are.
+    Countries    countries: TMDB, else The Numbers, else OMDb, with names made
+                 consistent ("United States of America" -> "United States").
+    Languages    languages: ISO 639-1 codes ("en", "ja") from TMDB's spoken
+                 languages, else The Numbers', else OMDb's (see
+                 language_codes.py; Cantonese is "cn", as TMDB has it). Names
+                 with no code (e.g. Teochew) are left out and listed in the
+                 summary. tmdb_original_language (already a code) is kept.
+    Companies    companies: TMDB, else The Numbers.
+    Title        movie_name, else tmdb_title when the box office row has none.
     Lists        list columns become JSON arrays, e.g. ["Action", "Drama"]
                  (read back with json.loads). An empty list is [].
     Awards       awards becomes awards_score: 0.2 per nomination + 0.8 per win.
@@ -38,12 +58,13 @@ What changes (columns not listed are kept as they are, in the same order):
                  columns of those rows may describe the wrong movie. Review
                  and fix them with data/import/fix_matches.py. Movies in its
                  log (REVIEW_LOG_PATH: fixed or kept by hand) are not flagged.
-    Dropped      scraped_at, detail_url, tmdb_title (movie_name is kept), released,
-                 tmdb_release_date, languages, production_companies,
-                 production_countries, tmdb_match, tmdb_imdb_id, tmdb_tagline,
-                 tmdb_overview, plus the columns replaced above.
-                 franchise is kept (as a list): tmdb_collection misses shared
-                 universes such as DC Universe and Star Wars.
+    Dropped      scraped_at, detail_url, tmdb_title, released, tmdb_release_date,
+                 year (chart_date is used for dates), tmdb_match, tmdb_imdb_id,
+                 tmdb_tagline, tmdb_overview, tmdb_collection, omdb_production,
+                 plus the source columns merged above.
+                 franchise (The Numbers, as a list) is the only franchise column:
+                 tmdb_collection misses shared universes such as DC Universe and
+                 Star Wars, and has one-film "collections".
 
 Inflation:
     The Numbers adjusts box office with average ticket prices: gross / ticket
@@ -68,6 +89,9 @@ import sys
 from pathlib import Path
 
 import pandas as pd
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from language_codes import language_code  # noqa: E402
 
 DATA_DIR = Path(__file__).resolve().parent.parent
 
@@ -105,7 +129,38 @@ DROPPED_COLUMNS = [
     "tmdb_budget",  # used as the backup for production_budget
     "tmdb_runtime",  # used as the backup for running_time
     "omdb_runtime",  # used for running_time
+    "omdb_rated",  # used as the backup for rating
+    "omdb_genre",  # used as the backup for genres
+    "omdb_country",  # used as the backup for countries
+    "omdb_language",  # used as the backup for languages
+    "omdb_production",  # almost always blank; companies comes from TMDB and The Numbers
+    "tmdb_collection",  # franchise (The Numbers) is used instead
+    "year",  # OMDb's year; chart_date is used instead
 ]
+
+# Columns made from several sources: the input column whose position they take,
+# and the sources in order of preference (column, list separator).
+GENRE_SOURCES = [("tmdb", "tmdb_genres", "|"), ("omdb", "omdb_genre", ",")]
+COUNTRY_SOURCES = [("tmdb", "tmdb_production_countries", "|"), ("the-numbers", "production_countries", ","),
+                   ("omdb", "omdb_country", ",")]
+LANGUAGE_SOURCES = [("tmdb", "tmdb_spoken_languages", "|"), ("the-numbers", "languages", ","),
+                    ("omdb", "omdb_language", ",")]
+COMPANY_SOURCES = [("tmdb", "tmdb_production_companies", "|"), ("the-numbers", "production_companies", ",")]
+
+# OMDb genre -> TMDB genre. OMDb genres TMDB doesn't have (Biography, Sport,
+# Short, ...) are left out, so genres only ever holds TMDB's genre names.
+TMDB_GENRES = {"Action", "Adventure", "Animation", "Comedy", "Crime", "Documentary", "Drama", "Family",
+               "Fantasy", "History", "Horror", "Music", "Mystery", "Romance", "Science Fiction", "TV Movie",
+               "Thriller", "War", "Western"}
+OMDB_GENRES = {"Sci-Fi": "Science Fiction", "Musical": "Music", "Film-Noir": "Crime"}
+COUNTRY_ALIASES = {
+    "United States of America": "United States",
+    "USA": "United States",
+    "UK": "United Kingdom",
+    "Republic of Korea": "South Korea",
+    "Korea, Republic of": "South Korea",
+    "Occupied Palestinian Territory": "Palestinian Territory",
+}
 
 # The Numbers separates list items with ", ", TMDB (get_movie_info.py) with "|".
 COMMA_LIST_COLUMNS = [
@@ -116,11 +171,6 @@ COMMA_LIST_COLUMNS = [
     "time_period_setting",
 ]
 PIPE_LIST_COLUMNS = [
-    "tmdb_collection",
-    "tmdb_production_countries",
-    "tmdb_genres",
-    "tmdb_spoken_languages",
-    "tmdb_production_companies",
     "tmdb_keywords",
     "tmdb_cast",
     "tmdb_directors",
@@ -275,6 +325,68 @@ def json_list(series: pd.Series, separator: str, as_int: bool = False) -> pd.Ser
 
 
 # ---------------------------------------------------------------------------
+# One column from several sources
+# ---------------------------------------------------------------------------
+def optional(df: pd.DataFrame, name: str) -> pd.Series:
+    """A column, or all blanks if this movie_data.csv doesn't have it."""
+    return df[name] if name in df.columns else pd.Series(pd.NA, index=df.index, dtype="string")
+
+
+def split_list(series: pd.Series, separator: str, convert=None) -> pd.Series:
+    """"a|b" -> ["a", "b"]. convert maps each item (None drops it); duplicates are dropped."""
+    def items(cell) -> list:
+        if pd.isna(cell):
+            return []
+        result = []
+        for item in str(cell).split(separator):
+            item = " ".join(item.split())
+            item = convert(item) if convert and item else item
+            if item and item not in result:
+                result.append(item)
+        return result
+
+    return series.map(items)
+
+
+def first_filled(candidates: list[tuple[str, pd.Series]]) -> tuple[pd.Series, pd.Series]:
+    """(value, source) per row from the first candidate that has one. A value is
+    "missing" when it is NA or an empty list. Rows with none get NA / NA."""
+    def present(series: pd.Series) -> pd.Series:
+        return series.map(lambda v: len(v) > 0 if isinstance(v, list) else pd.notna(v))
+
+    value = pd.Series([pd.NA] * len(candidates[0][1]), index=candidates[0][1].index, dtype=object)
+    source = pd.Series(pd.NA, index=value.index, dtype="string")
+    for name, series in candidates:
+        take = source.isna() & present(series)
+        value[take] = series[take]
+        source[take] = name
+    return value, source
+
+
+def merged_list(df: pd.DataFrame, sources: list[tuple[str, str, str]], convert=None) -> tuple[pd.Series, pd.Series]:
+    """A JSON list column (and its source) from the first source with any items."""
+    value, source = first_filled([(name, split_list(optional(df, column), sep, convert))
+                                  for name, column, sep in sources])
+    return value.map(lambda items: json.dumps(items if isinstance(items, list) else [], ensure_ascii=False)), source
+
+
+def omdb_genre(name: str) -> str | None:
+    name = OMDB_GENRES.get(name, name)
+    return name if name in TMDB_GENRES else None
+
+
+def merged_rating(numbers: pd.Series, omdb: pd.Series) -> tuple[pd.Series, pd.Series]:
+    """A real MPA rating from The Numbers, else from OMDb, else NR from either,
+    else NR by default (no rating listed means not rated)."""
+    numbers, omdb = numbers.map(simple_rating), omdb.map(simple_rating)
+    real = lambda s: s.where(s.notna() & (s != "NR"))  # noqa: E731
+    not_rated = lambda s: s.where(s == "NR")  # noqa: E731
+    default = pd.Series("NR", index=numbers.index)
+    return first_filled([("the-numbers", real(numbers)), ("omdb", real(omdb)), ("the-numbers", not_rated(numbers)),
+                         ("omdb", not_rated(omdb)), ("default", default)])
+
+
+# ---------------------------------------------------------------------------
 # Inflation
 # ---------------------------------------------------------------------------
 def inflation_factors(years: pd.Series, opening: pd.Series, legs: pd.Series, adjusted_domestic: pd.Series,
@@ -369,9 +481,15 @@ def clean(df: pd.DataFrame, reviewed: pd.Series | None = None) -> tuple[pd.DataF
     else:  # older movie_data.csv files (e.g. the sample) don't have it
         omdb_runtime = pd.Series(float("nan"), index=df.index)
     running_time = omdb_runtime.astype(float).fillna(numbers_runtime.astype(float)).fillna(tmdb_runtime.astype(float))
-    runtime_source = pd.Series("tmdb", index=df.index).where(tmdb_runtime.notna(), "none")
-    runtime_source = runtime_source.mask(numbers_runtime.notna(), "the-numbers").mask(omdb_runtime.notna(), "omdb")
-    print("Runtime source:", runtime_source.value_counts().to_dict())
+    _, runtime_source = first_filled([("omdb", omdb_runtime), ("the-numbers", numbers_runtime),
+                                      ("tmdb", tmdb_runtime)])
+
+    rating, rating_source = merged_rating(df["rating"], optional(df, "omdb_rated"))
+    genres, genres_source = merged_list(df, GENRE_SOURCES, omdb_genre)
+    countries, countries_source = merged_list(df, COUNTRY_SOURCES, lambda c: COUNTRY_ALIASES.get(c, c))
+    languages, languages_source = merged_list(df, LANGUAGE_SOURCES, language_code)
+    companies, companies_source = merged_list(df, COMPANY_SOURCES)
+    movie_name = df["movie_name"].fillna(optional(df, "tmdb_title"))
 
     suspect = tmdb_suspect_reasons(df["imdb_id"], df["tmdb_imdb_id"], numbers_runtime, tmdb_runtime)
     if reviewed is not None:
@@ -395,10 +513,13 @@ def clean(df: pd.DataFrame, reviewed: pd.Series | None = None) -> tuple[pd.DataF
         "inflation_adjusted_domestic_box_office": {
             "inflation_adjusted_domestic_box_office": adjusted_domestic.round().astype("Int64"),
         },
-        # Blank means The Numbers lists no MPA rating, i.e. not rated. A rating that
-        # is there but isn't recognised stays blank, so print_summary warns about it.
-        "rating": {"rating": df["rating"].map(simple_rating).astype("string").mask(df["rating"].isna(), "NR")},
-        "running_time": {"running_time": running_time.round().astype("Int64")},
+        "movie_name": {"movie_name": movie_name},
+        "rating": {"rating": rating.astype("string"), "rating_source": rating_source},
+        "running_time": {"running_time": running_time.round().astype("Int64"), "runtime_source": runtime_source},
+        "tmdb_genres": {"genres": genres, "genres_source": genres_source},
+        "tmdb_production_countries": {"countries": countries, "countries_source": countries_source},
+        "tmdb_spoken_languages": {"languages": languages, "languages_source": languages_source},
+        "tmdb_production_companies": {"companies": companies, "companies_source": companies_source},
         "imdb_rating": {"imdb_rating": (first_number(df["imdb_rating"]) * 10).round(1)},
         "metascore": {"metascore": first_number(df["metascore"])},
         "rotten_tomatoes": {"rotten_tomatoes": first_number(df["rotten_tomatoes"])},
@@ -430,11 +551,22 @@ def print_summary(raw: pd.DataFrame, cleaned: pd.DataFrame, factors: pd.DataFram
     if missing:
         print(f"WARNING: no factor for {', '.join(missing)}; their adjusted opening weekend and budget are blank.")
 
-    print("\nBudget source:", cleaned["budget_source"].value_counts(dropna=False).to_dict())
+    print("\nSource of each merged column (<NA> = no source had it):")
+    for name in ("budget", "rating", "runtime", "genres", "countries", "languages", "companies"):
+        print(f"  {name + '_source:':19}", cleaned[f"{name}_source"].value_counts(dropna=False).to_dict())
     print("Rating:", cleaned["rating"].value_counts(dropna=False).to_dict())
-    unknown = raw["rating"][raw["rating"].notna() & cleaned["rating"].isna()]
-    if len(unknown):
-        print(f"WARNING: {len(unknown)} rating(s) not recognised (left blank): {sorted(unknown.unique())[:10]}")
+    for column in ("rating", "omdb_rated"):
+        text = optional(raw, column)
+        unknown = text[text.notna() & text.map(simple_rating).isna()]
+        if len(unknown):
+            print(f"WARNING: {len(unknown)} {column} value(s) not recognised (the next source was used): "
+                  f"{sorted(unknown.unique())[:10]}")
+    unknown_languages = set()
+    for _, column, separator in LANGUAGE_SOURCES:
+        names = split_list(optional(raw, column), separator).explode().dropna()
+        unknown_languages |= {n for n in names.unique() if language_code(n) is None and n != "No Language"}
+    if unknown_languages:
+        print(f"Languages with no ISO 639-1 code (left out of languages): {sorted(unknown_languages)}")
     print("Running time blank:", int(cleaned["running_time"].isna().sum()))
     print(f"Still in release (opened under {STILL_IN_RELEASE_WEEKS} weeks before scraping):",
           int(cleaned["still_in_release"].sum()))
