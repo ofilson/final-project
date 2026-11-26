@@ -1,25 +1,27 @@
-"""Fill the empty values in movie_data_cleaned.csv with defaults.
+"""Make final_dataset.csv: drop unusable movies and fill the empty values with defaults.
 
 Reads CLEANED_PATH (movie_data_cleaned.csv, made by initial_cleaning.py) and
-writes FILLED_PATH (movie_data_filled.csv). The input file is never modified.
+writes FINAL_PATH (final_dataset.csv). The input file is never modified.
 data/prep/find_nulls.py counts what is still empty; set its CLEANED_PATH to
-FILLED_PATH to check this script's output.
+FINAL_PATH to check this script's output.
+
+Rows dropped (before anything is filled, so medians only use the movies kept):
+    still_in_release   its box office may still grow, so it isn't final.
+    no critic score    none of imdb_rating, metascore and rotten_tomatoes.
 
 What changes (columns not listed are kept as they are, in the same order):
     Critics      critical_score (after rotten_tomatoes): the average of
                  imdb_rating, metascore and rotten_tomatoes (all out of 100),
                  using whichever are there. critical_score_count says how many
-                 (0-3). Blank when a movie has none of the three. The three
-                 scores themselves are left blank when missing: they are what
-                 the model predicts, so they aren't filled.
+                 (1-3). The three scores themselves are left blank when
+                 missing: they are what the model predicts, so they aren't
+                 filled.
     Budget       inflation_adjusted_production_budget, when missing, is the
                  median budget of movies from the same year and genre (see
                  "Medians" below). budget_missing (after it) is True on those
                  rows, so the model can still tell the budget was unknown,
                  which mostly means small and international films.
-                 budget_source is "median" there. budget_multiplier is left
-                 blank: it comes from box office, so it is an outcome, not an
-                 input.
+                 budget_source is "median" there.
     Genre        genre (The Numbers' single label), when missing, comes from
                  genres (TMDB): the first one with a match in TMDB_TO_NUMBERS_GENRE,
                  or "Romantic Comedy" when genres has both Romance and Comedy.
@@ -37,6 +39,9 @@ What changes (columns not listed are kept as they are, in the same order):
                  countries_source become "none" (no source had a value).
     Dropped      opening_theaters, max_theaters, avg_theater_run: theater counts
                  are only known after release, so they aren't model inputs.
+                 budget_multiplier: box office / budget, an outcome, and
+                 meaningless where the budget is a median.
+                 still_in_release: always False once those rows are dropped.
     Kept blank   tmdb_id and tmdb_original_title (11 or so movies never found
                  on TMDB; ids aren't model inputs).
     Kept as []   list columns (franchise, the settings, the tmdb_ crew lists,
@@ -72,7 +77,7 @@ def data_file(name: str) -> Path:
 # --- Settings: edit these before a run ---------------------------------------
 IS_SAMPLE_RUN = False  # True: read and write the sample files (data/sample_data/sample_<name>) instead of the real ones
 CLEANED_PATH = data_file("movie_data_cleaned.csv")
-FILLED_PATH = data_file("movie_data_filled.csv")
+FINAL_PATH = data_file("final_dataset.csv")
 MIN_GROUP_SIZE = 5  # movies with a value needed before a group's median is used
 DEFAULT_LANGUAGE = "en"  # tmdb_original_language when languages is empty too
 UNKNOWN = "Unknown"
@@ -81,7 +86,7 @@ UNKNOWN = "Unknown"
 CRITIC_SCORES = ["imdb_rating", "metascore", "rotten_tomatoes"]  # all out of 100 after initial_cleaning.py
 UNKNOWN_COLUMNS = ["subgenre", "source", "production_method", "creative_type"]
 NONE_SOURCE_COLUMNS = ["genres_source", "languages_source", "companies_source", "countries_source"]
-DROPPED_COLUMNS = ["opening_theaters", "max_theaters", "avg_theater_run"]
+DROPPED_COLUMNS = ["opening_theaters", "max_theaters", "avg_theater_run", "budget_multiplier", "still_in_release"]
 
 # TMDB genre -> The Numbers' genre. TV Movie has no match and is skipped.
 TMDB_TO_NUMBERS_GENRE = {
@@ -109,6 +114,7 @@ WEAK_TMDB_GENRES = {"Science Fiction", "Fantasy", "Family"}
 
 REQUIRED_COLUMNS = [
     "chart_date",
+    "still_in_release",
     "genre",
     "genres",
     "languages",
@@ -182,6 +188,18 @@ def group_median(values: pd.Series, groupings: list[list[pd.Series]]) -> pd.Seri
 # ---------------------------------------------------------------------------
 # Putting it together
 # ---------------------------------------------------------------------------
+def kept_rows(df: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int]]:
+    """Return (the movies kept, how many were dropped for each reason). A movie
+    dropped for more than one reason is counted under the first."""
+    in_release = df["still_in_release"].str.strip().str.lower() == "true"
+    no_score = df[CRITIC_SCORES].apply(pd.to_numeric, errors="coerce").isna().all(axis=1)
+    dropped = {
+        "still_in_release": int(in_release.sum()),
+        "no critic score": int((no_score & ~in_release).sum()),
+    }
+    return df[~in_release & ~no_score], dropped
+
+
 def fill(df: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int]]:
     """Return (filled data, how many cells each step filled)."""
     filled: dict[str, int] = {}
@@ -241,8 +259,9 @@ def fill(df: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int]]:
     return pd.DataFrame(columns, index=df.index), filled
 
 
-def print_summary(raw: pd.DataFrame, result: pd.DataFrame, filled: dict[str, int]) -> None:
-    print(f"{len(result):,} rows, {len(raw.columns)} columns in, {len(result.columns)} out")
+def print_summary(raw: pd.DataFrame, result: pd.DataFrame, dropped: dict[str, int], filled: dict[str, int]) -> None:
+    print(f"{len(raw):,} rows in, {len(result):,} out; {len(raw.columns)} columns in, {len(result.columns)} out")
+    print("Rows dropped:", ", ".join(f"{reason} {count:,}" for reason, count in dropped.items()))
     print(f"Dropped: {', '.join(c for c in raw.columns if c not in result.columns)}")
     print(f"Added:   {', '.join(c for c in result.columns if c not in raw.columns)}")
 
@@ -253,7 +272,6 @@ def print_summary(raw: pd.DataFrame, result: pd.DataFrame, filled: dict[str, int
 
     print("\ncritical_score_count (how many of imdb_rating, metascore, rotten_tomatoes):",
           {int(k): int(v) for k, v in result["critical_score_count"].value_counts().sort_index().items()})
-    print(f"critical_score blank (no critic score at all): {int(result['critical_score'].isna().sum()):,}")
     print("genre_source:", result["genre_source"].value_counts().to_dict())
 
     # String columns so empty_counts can check them for blanks and [] the same way find_nulls.py does.
@@ -268,19 +286,20 @@ def print_summary(raw: pd.DataFrame, result: pd.DataFrame, filled: dict[str, int
 def main() -> int:
     if not CLEANED_PATH.exists():
         sys.exit(f"{CLEANED_PATH} not found. Run data/prep/initial_cleaning.py first, or change CLEANED_PATH.")
-    if CLEANED_PATH.resolve() == FILLED_PATH.resolve():
-        sys.exit("FILLED_PATH must be a different file from CLEANED_PATH.")
+    if CLEANED_PATH.resolve() == FINAL_PATH.resolve():
+        sys.exit("FINAL_PATH must be a different file from CLEANED_PATH.")
 
     raw = pd.read_csv(CLEANED_PATH, dtype=str, keep_default_na=False, na_values=[""], encoding="utf-8-sig")
     missing = [name for name in REQUIRED_COLUMNS if name not in raw.columns]
     if missing:
         sys.exit(f"{CLEANED_PATH.name} has no {', '.join(missing)} column(s).")
 
-    result, filled = fill(raw)
-    FILLED_PATH.parent.mkdir(parents=True, exist_ok=True)
-    result.to_csv(FILLED_PATH, index=False, encoding="utf-8")  # replaces any earlier output
-    print(f"Wrote {FILLED_PATH}\n")
-    print_summary(raw, result, filled)
+    kept, dropped = kept_rows(raw)
+    result, filled = fill(kept)
+    FINAL_PATH.parent.mkdir(parents=True, exist_ok=True)
+    result.to_csv(FINAL_PATH, index=False, encoding="utf-8")  # replaces any earlier output
+    print(f"Wrote {FINAL_PATH}\n")
+    print_summary(raw, result, dropped, filled)
     return 0
 
 
