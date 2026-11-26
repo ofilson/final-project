@@ -176,6 +176,7 @@ OTHER_RATINGS = {
     "M/PG": "PG",
     "NOT RATED": "NR",
     "UNRATED": "NR",
+    "OPEN": "NR",  # The Numbers: released without an MPA rating
     "NR": "NR",
     "APPROVED": "NR",
     "PASSED": "NR",
@@ -216,6 +217,10 @@ def simple_rating(text) -> str | None:
         for rating in MPA_RATINGS:
             if re.match(rf"{re.escape(rating)}(?![\w-])", part):
                 return rating
+    # "Open Previously rated NC-17": released unrated, but it had an MPA rating before.
+    previous = re.search(r"previously rated (NC-17|PG-13|PG|G|R)(?![\w-])", str(text), re.IGNORECASE)
+    if previous:
+        return previous.group(1).upper()
     for part in parts:
         upper = part.upper()
         for other in sorted(OTHER_RATINGS, key=len, reverse=True):
