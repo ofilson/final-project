@@ -351,7 +351,8 @@ def join_inverted_names(text: str) -> str:
     """The Numbers and OMDb separate languages with ", ", which splits ISO's
     inverted names: "Greek, Ancient (to 1453)" would become "Greek" and
     "Ancient (to 1453)". Turn those into "Ancient Greek" first."""
-    return re.sub(r"\b([A-Z][\w'-]*), (Ancient|Old|Middle|Modern)\b(?: \([^)]*\))?", r"\2 \1", str(text))
+    # Only when the qualifier ends the item: "Latin, Old English" is two languages.
+    return re.sub(r"\b([A-Z][\w'-]*), (Ancient|Old|Middle|Modern)(?: \([^)]*\))?(?=\s*(?:,|$))", r"\2 \1", str(text))
 
 
 _LOOKUP = {name.casefold(): code for name, code in NAME_TO_CODE.items()}
