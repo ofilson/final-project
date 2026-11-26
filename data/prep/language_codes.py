@@ -1,0 +1,360 @@
+"""Language name -> code, for initial_cleaning.py.
+
+The code is the two-letter ISO 639-1 code ("en", "ja") where there is one,
+otherwise the three-letter ISO 639-2/639-3 code ("arc" for Aramaic, "nan" for
+Hokkien, "ase" for American Sign Language). Groups of languages use the group
+code ("sgn" sign languages, "apa" Apache, "myn" Mayan).
+
+NAME_TO_CODE was generated once from the ISO 639-1 list (pycountry), so the
+project doesn't need the package. TMDB, The Numbers and OMDb spell some
+languages their own way; those are in ALIASES. THREE_LETTER holds languages
+with no two-letter code that appear in the data. Matching ignores case.
+"""
+
+import re
+
+# Not languages: left out of the languages list without a warning.
+NOT_LANGUAGES = {"no language", "none", "silent"}
+
+THREE_LETTER = {
+    "Aboriginal": "aus",  # Australian languages (group)
+    "Acholi": "ach",
+    "Algonquin": "alq",
+    "Apache": "apa",  # Apache languages (group)
+    "Apache languages": "apa",
+    "Aramaic": "arc",
+    "Assyrian Neo-Aramaic": "aii",
+    "Awadhi": "awa",
+    "Berber languages": "ber",
+    "Bhojpuri": "bho",
+    "Cheyenne": "chy",
+    "Creole": "crp",  # creoles and pidgins (group)
+    "Dari": "prs",
+    "Fon": "fon",
+    "Haryanvi": "bgc",
+    "Hawaiian": "haw",
+    "Hmong": "hmn",
+    "Konkani": "kok",
+    "Ladino": "lad",
+    "Mandingo": "man",
+    "Mapudungun": "arn",
+    "Maya": "myn",  # Mayan languages (group)
+    "Mende": "men",
+    "Middle English": "enm",
+    "Mohawk": "moh",
+    "Nahuatl": "nah",
+    "Nama": "naq",
+    "Neapolitan": "nap",
+    "Norse": "non",
+    "Old Norse": "non",
+    "North American Indian": "nai",
+    "Old English": "ang",
+    "Ancient Greek": "grc",
+    "Egyptian (Ancient)": "egy",
+    "Osage": "osa",
+    "Papiamento": "pap",
+    "Pawnee": "paw",
+    "Polynesian": "poz",  # Malayo-Polynesian (ISO 639-5 group)
+    "Rajasthani": "raj",
+    "Romany": "rom",
+    "Saami": "smi",  # Sami languages (group)
+    "Scots": "sco",
+    "Shoshoni": "shh",
+    "Sicilian": "scn",
+    "Sioux": "sio",
+    "Sumerian": "sux",
+    "Swiss German": "gsw",
+    "Syriac": "syr",
+    "Tok Pisin": "tpi",
+    "Tulu": "tcy",
+    "Tupi": "tup",  # Tupi languages (group)
+    "Wayuu": "guc",
+    "Hakka": "hak",
+    "Hokkien": "nan",  # Min Nan Chinese
+    "Min Nan": "nan",
+    "Chaozhou": "nan",  # Teochew is a Min Nan variety
+    "Teochew": "nan",
+    "Shanghainese": "wuu",  # Wu Chinese
+    "Klingon": "tlh",
+    "Quenya": "qya",
+    "Sindarin": "sjn",
+    "Na'vi": "art",  # artificial languages (group)
+    "Sign": "sgn",  # sign languages (group)
+    "Sign Language": "sgn",
+    "Sign Languages": "sgn",
+    "American Sign": "ase",
+    "American Sign Language": "ase",
+    "British Sign": "bfi",
+    "British Sign Language": "bfi",
+    "Brazilian Sign Language": "bzs",
+    "French Sign": "fsl",
+    "French Sign Language": "fsl",
+    "Japanese Sign Language": "jsl",
+    "Korean Sign Language": "kvk",
+    "Spanish Sign Language": "ssp",
+}
+
+ALIASES = {
+    # TMDB's own codes and names
+    "Cantonese": "cn",  # TMDB uses "cn" for Cantonese (tmdb_original_language does too)
+    "Mandarin": "zh",
+    "Chinese": "zh",
+    "Greek": "el",
+    "Modern Greek": "el",
+    "Punjabi": "pa",
+    "Tagalog": "tl",
+    "Filipino": "tl",
+    "Persian": "fa",
+    "Farsi": "fa",
+    "Swahili": "sw",
+    "Malay": "ms",
+    "Nepali": "ne",
+    "Haitian Creole": "ht",
+    "Scottish Gaelic": "gd",
+    "Gaelic": "gd",
+    "Flemish": "nl",
+    "Sinhalese": "si",
+    "Pashto": "ps",
+    "Slovene": "sl",
+    "Kyrgyz": "ky",
+    "Serbo-Croatian": "sh",
+    "Bangla": "bn",
+    "Odia": "or",
+    "Navaho": "nv",
+    "Romansh": "rm",
+    "Moldavian": "ro",
+    "Moldovan": "ro",
+    "Uyghur": "ug",
+    "Greenlandic": "kl",
+    "Valencian": "ca",
+    "Castilian": "es",
+    "Central Khmer": "km",
+    "Chichewa": "ny",
+    "Nyanja": "ny",
+    "Haitian": "ht",
+    "Ibo": "ig",
+    "Irish Gaelic": "ga",
+    "Kirundi": "rn",
+    "Pashtu": "ps",
+    "Sotho": "st",
+    "Tonga": "to",  # "Tonga (Tonga Islands)"
+}
+
+NAME_TO_CODE = {
+    'Abkhazian': 'ab',
+    'Afar': 'aa',
+    'Afrikaans': 'af',
+    'Akan': 'ak',
+    'Albanian': 'sq',
+    'Amharic': 'am',
+    'Arabic': 'ar',
+    'Aragonese': 'an',
+    'Armenian': 'hy',
+    'Assamese': 'as',
+    'Avaric': 'av',
+    'Avestan': 'ae',
+    'Aymara': 'ay',
+    'Azerbaijani': 'az',
+    'Bambara': 'bm',
+    'Bangla': 'bn',
+    'Bashkir': 'ba',
+    'Basque': 'eu',
+    'Belarusian': 'be',
+    'Bengali': 'bn',
+    'Bislama': 'bi',
+    'Bosnian': 'bs',
+    'Breton': 'br',
+    'Bulgarian': 'bg',
+    'Burmese': 'my',
+    'Catalan': 'ca',
+    'Chamorro': 'ch',
+    'Chechen': 'ce',
+    'Chichewa': 'ny',
+    'Chinese': 'zh',
+    'Church Slavic': 'cu',
+    'Chuvash': 'cv',
+    'Cornish': 'kw',
+    'Corsican': 'co',
+    'Cree': 'cr',
+    'Croatian': 'hr',
+    'Czech': 'cs',
+    'Danish': 'da',
+    'Divehi': 'dv',
+    'Dutch': 'nl',
+    'Dzongkha': 'dz',
+    'English': 'en',
+    'Esperanto': 'eo',
+    'Estonian': 'et',
+    'Ewe': 'ee',
+    'Faroese': 'fo',
+    'Fijian': 'fj',
+    'Finnish': 'fi',
+    'French': 'fr',
+    'Fulah': 'ff',
+    'Galician': 'gl',
+    'Ganda': 'lg',
+    'Georgian': 'ka',
+    'German': 'de',
+    'Guarani': 'gn',
+    'Gujarati': 'gu',
+    'Haitian': 'ht',
+    'Hausa': 'ha',
+    'Hebrew': 'he',
+    'Herero': 'hz',
+    'Hindi': 'hi',
+    'Hiri Motu': 'ho',
+    'Hungarian': 'hu',
+    'Icelandic': 'is',
+    'Ido': 'io',
+    'Igbo': 'ig',
+    'Indonesian': 'id',
+    'Interlingua': 'ia',
+    'Interlingue': 'ie',
+    'Inuktitut': 'iu',
+    'Inupiaq': 'ik',
+    'Irish': 'ga',
+    'Italian': 'it',
+    'Japanese': 'ja',
+    'Javanese': 'jv',
+    'Kalaallisut': 'kl',
+    'Kannada': 'kn',
+    'Kanuri': 'kr',
+    'Kashmiri': 'ks',
+    'Kazakh': 'kk',
+    'Khmer': 'km',
+    'Kikuyu': 'ki',
+    'Kinyarwanda': 'rw',
+    'Kirghiz': 'ky',
+    'Komi': 'kv',
+    'Kongo': 'kg',
+    'Korean': 'ko',
+    'Kuanyama': 'kj',
+    'Kurdish': 'ku',
+    'Lao': 'lo',
+    'Latin': 'la',
+    'Latvian': 'lv',
+    'Limburgan': 'li',
+    'Lingala': 'ln',
+    'Lithuanian': 'lt',
+    'Luba-Katanga': 'lu',
+    'Luxembourgish': 'lb',
+    'Macedonian': 'mk',
+    'Malagasy': 'mg',
+    'Malay': 'ms',
+    'Malayalam': 'ml',
+    'Maltese': 'mt',
+    'Manx': 'gv',
+    'Maori': 'mi',
+    'Marathi': 'mr',
+    'Marshallese': 'mh',
+    'Modern Greek': 'el',
+    'Mongolian': 'mn',
+    'Nauru': 'na',
+    'Navajo': 'nv',
+    'Ndonga': 'ng',
+    'Nepali': 'ne',
+    'North Ndebele': 'nd',
+    'Northern Sami': 'se',
+    'Norwegian': 'no',
+    'Norwegian Bokmål': 'nb',
+    'Norwegian Nynorsk': 'nn',
+    'Occitan': 'oc',
+    'Ojibwa': 'oj',
+    'Oriya': 'or',
+    'Oromo': 'om',
+    'Ossetian': 'os',
+    'Pali': 'pi',
+    'Panjabi': 'pa',
+    'Persian': 'fa',
+    'Polish': 'pl',
+    'Portuguese': 'pt',
+    'Pushto': 'ps',
+    'Quechua': 'qu',
+    'Romanian': 'ro',
+    'Romansh': 'rm',
+    'Rundi': 'rn',
+    'Russian': 'ru',
+    'Samoan': 'sm',
+    'Sango': 'sg',
+    'Sanskrit': 'sa',
+    'Sardinian': 'sc',
+    'Scottish Gaelic': 'gd',
+    'Serbian': 'sr',
+    'Serbo-Croatian': 'sh',
+    'Shona': 'sn',
+    'Sichuan Yi': 'ii',
+    'Sindhi': 'sd',
+    'Sinhala': 'si',
+    'Slovak': 'sk',
+    'Slovenian': 'sl',
+    'Somali': 'so',
+    'South Ndebele': 'nr',
+    'Southern Sotho': 'st',
+    'Spanish': 'es',
+    'Sundanese': 'su',
+    'Swahili': 'sw',
+    'Swati': 'ss',
+    'Swedish': 'sv',
+    'Tagalog': 'tl',
+    'Tahitian': 'ty',
+    'Tajik': 'tg',
+    'Tamil': 'ta',
+    'Tatar': 'tt',
+    'Telugu': 'te',
+    'Thai': 'th',
+    'Tibetan': 'bo',
+    'Tigrinya': 'ti',
+    'Tonga': 'to',
+    'Tsonga': 'ts',
+    'Tswana': 'tn',
+    'Turkish': 'tr',
+    'Turkmen': 'tk',
+    'Twi': 'tw',
+    'Uighur': 'ug',
+    'Ukrainian': 'uk',
+    'Urdu': 'ur',
+    'Uzbek': 'uz',
+    'Venda': 've',
+    'Vietnamese': 'vi',
+    'Volapük': 'vo',
+    'Walloon': 'wa',
+    'Welsh': 'cy',
+    'Western Frisian': 'fy',
+    'Wolof': 'wo',
+    'Xhosa': 'xh',
+    'Yiddish': 'yi',
+    'Yoruba': 'yo',
+    'Zhuang': 'za',
+    'Zulu': 'zu',
+}
+
+
+def language_code(name: str) -> str | None:
+    """"Japanese" -> "ja", "Aramaic" -> "arc"; None for anything unknown or not a
+    language ("No Language", "Silent"). Tries the whole name, then without a
+    "(...)" part ("Tonga (Tonga Islands)"), then each ";" part
+    ("Haitian; Haitian Creole")."""
+    key = " ".join(str(name).split()).casefold()
+    tries = [key, re.sub(r"\s*\([^)]*\)", "", key).strip(), *(part.strip() for part in key.split(";"))]
+    for attempt in tries:
+        if attempt in _LOOKUP:
+            return _LOOKUP[attempt]
+    return None
+
+
+def is_language(name: str) -> bool:
+    """False for "No Language", "None" and "Silent"."""
+    return " ".join(str(name).split()).casefold() not in NOT_LANGUAGES
+
+
+def join_inverted_names(text: str) -> str:
+    """The Numbers and OMDb separate languages with ", ", which splits ISO's
+    inverted names: "Greek, Ancient (to 1453)" would become "Greek" and
+    "Ancient (to 1453)". Turn those into "Ancient Greek" first."""
+    # Only when the qualifier ends the item: "Latin, Old English" is two languages.
+    return re.sub(r"\b([A-Z][\w'-]*), (Ancient|Old|Middle|Modern)(?: \([^)]*\))?(?=\s*(?:,|$))", r"\2 \1", str(text))
+
+
+_LOOKUP = {name.casefold(): code for name, code in NAME_TO_CODE.items()}
+_LOOKUP.update({name.casefold(): code for name, code in ALIASES.items()})
+_LOOKUP.update({name.casefold(): code for name, code in THREE_LETTER.items()})
