@@ -35,7 +35,8 @@ What changes (columns not listed are kept as they are, in the same order):
                  differs from imdb_id, or TMDB's runtime is more than
                  TMDB_RUNTIME_TOLERANCE minutes off The Numbers'. The tmdb_
                  columns of those rows may describe the wrong movie. Review
-                 and fix them with data/import/fix_matches.py.
+                 and fix them with data/import/fix_matches.py. Movies in its
+                 log (REVIEW_LOG_PATH: fixed or kept by hand) are not flagged.
     Dropped      scraped_at, detail_url, tmdb_title (movie_name is kept), released,
                  tmdb_release_date, languages, production_companies,
                  production_countries, tmdb_match, tmdb_imdb_id, tmdb_tagline,
@@ -79,6 +80,7 @@ def data_file(name: str) -> Path:
 IS_SAMPLE_RUN = False  # True: read and write the sample files (data/sample_data/sample_<name>) instead of the real ones
 MOVIE_DATA_PATH = data_file("movie_data.csv")
 CLEANED_PATH = data_file("movie_data_cleaned.csv")
+REVIEW_LOG_PATH = data_file("match_review_log.csv")  # movies reviewed in fix_matches.py; never flagged
 WIDE_RELEASE_SHARE = 0.9  # opening theaters / max theaters at or above this counts as a wide release
 MIN_MOVIES_FOR_FACTOR = 5  # fewer wide releases than this in a year: use all of that year's movies
 NOMINATION_POINTS = 0.2
@@ -312,8 +314,27 @@ def tmdb_suspect_reasons(imdb_id: pd.Series, tmdb_imdb_id: pd.Series, numbers_ru
     return id_text + separator + runtime_text
 
 
-def clean(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, pd.Series]:
-    """Return (cleaned data, inflation factor per year, why each TMDB match looks wrong)."""
+def reviewed_rows(df: pd.DataFrame, path: Path) -> pd.Series:
+    """True for movies in fix_matches.py's log (fixed or kept by hand). They are
+    matched on movie_key and chart_date, or on movie_key alone when it is unique,
+    in case a spreadsheet reformatted chart_date."""
+    reviewed = pd.Series(False, index=df.index)
+    if not path.exists():
+        return reviewed
+    log = pd.read_csv(path, dtype=str, keep_default_na=False, encoding="utf-8-sig")
+    if not {"movie_key", "chart_date"} <= set(log.columns):
+        print(f"WARNING: {path.name} has no movie_key/chart_date columns; ignoring it.")
+        return reviewed
+    keys = set(zip(log["movie_key"].str.strip(), log["chart_date"].str.strip()))
+    reviewed |= pd.Series([key in keys for key in zip(df["movie_key"], df["chart_date"])], index=df.index)
+    unique_keys = df["movie_key"][~df["movie_key"].duplicated(keep=False)]
+    reviewed |= df["movie_key"].isin(set(log["movie_key"].str.strip())) & df.index.isin(unique_keys.index)
+    return reviewed
+
+
+def clean(df: pd.DataFrame, reviewed: pd.Series | None = None) -> tuple[pd.DataFrame, pd.DataFrame, pd.Series]:
+    """Return (cleaned data, inflation factor per year, why each TMDB match looks wrong).
+    Movies marked in reviewed aren't flagged (their reason is "")."""
     opening = first_number(df["opening_weekend"])
     legs = first_number(df["legs"])
     adjusted_domestic = first_number(df["inflation_adjusted_domestic_box_office"])
@@ -347,6 +368,8 @@ def clean(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, pd.Series]:
     print("Runtime source:", runtime_source.value_counts().to_dict())
 
     suspect = tmdb_suspect_reasons(df["imdb_id"], df["tmdb_imdb_id"], numbers_runtime, tmdb_runtime)
+    if reviewed is not None:
+        suspect = suspect.mask(reviewed.reindex(df.index, fill_value=False), "")
     scraped = pd.to_datetime(df["scraped_at"], errors="coerce").fillna(pd.Timestamp.today().normalize())
     weeks_out = (scraped - pd.to_datetime(df["chart_date"], errors="coerce")).dt.days / 7
     still_in_release = (weeks_out < STILL_IN_RELEASE_WEEKS).astype("boolean").mask(weeks_out.isna())
@@ -426,11 +449,14 @@ def main() -> int:
     if missing:
         sys.exit(f"{MOVIE_DATA_PATH.name} has no {', '.join(missing)} column(s).")
 
-    cleaned, factors, suspect = clean(raw)
+    reviewed = reviewed_rows(raw, REVIEW_LOG_PATH)
+    cleaned, factors, suspect = clean(raw, reviewed)
     CLEANED_PATH.parent.mkdir(parents=True, exist_ok=True)
     cleaned.to_csv(CLEANED_PATH, index=False, encoding="utf-8")  # replaces any earlier output
     print(f"Wrote {CLEANED_PATH}\n")
     print_summary(raw, cleaned, factors, suspect)
+    if reviewed.any():
+        print(f"({int(reviewed.sum())} movie(s) in {REVIEW_LOG_PATH.name} were reviewed by hand and aren't flagged.)")
     return 0
 
 
