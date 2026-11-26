@@ -1,0 +1,288 @@
+"""Fill the empty values in movie_data_cleaned.csv with defaults.
+
+Reads CLEANED_PATH (movie_data_cleaned.csv, made by initial_cleaning.py) and
+writes FILLED_PATH (movie_data_filled.csv). The input file is never modified.
+data/prep/find_nulls.py counts what is still empty; set its CLEANED_PATH to
+FILLED_PATH to check this script's output.
+
+What changes (columns not listed are kept as they are, in the same order):
+    Critics      critical_score (after rotten_tomatoes): the average of
+                 imdb_rating, metascore and rotten_tomatoes (all out of 100),
+                 using whichever are there. critical_score_count says how many
+                 (0-3). Blank when a movie has none of the three. The three
+                 scores themselves are left blank when missing: they are what
+                 the model predicts, so they aren't filled.
+    Budget       inflation_adjusted_production_budget, when missing, is the
+                 median budget of movies from the same year and genre (see
+                 "Medians" below). budget_missing (after it) is True on those
+                 rows, so the model can still tell the budget was unknown,
+                 which mostly means small and international films.
+                 budget_source is "median" there. budget_multiplier is left
+                 blank: it comes from box office, so it is an outcome, not an
+                 input.
+    Genre        genre (The Numbers' single label), when missing, comes from
+                 genres (TMDB): the first one with a match in TMDB_TO_NUMBERS_GENRE,
+                 or "Romantic Comedy" when genres has both Romance and Comedy.
+                 Science Fiction, Fantasy and Family (creative types on The
+                 Numbers) are used only when no other genre matches.
+                 genre_source (after genre) says which: "the-numbers", "tmdb"
+                 or "default" (Unknown).
+    Unknown      genre (when TMDB has none either), subgenre, source,
+                 production_method and creative_type: blank becomes "Unknown".
+    Runtime      running_time, when missing, is the median runtime of movies
+                 of the same genre; runtime_source is "median" there.
+    Language     tmdb_original_language, when missing, is the first code in
+                 languages, else DEFAULT_LANGUAGE.
+    Sources      blank genres_source, languages_source, companies_source and
+                 countries_source become "none" (no source had a value).
+    Dropped      opening_theaters, max_theaters, avg_theater_run: theater counts
+                 are only known after release, so they aren't model inputs.
+    Kept blank   tmdb_id and tmdb_original_title (11 or so movies never found
+                 on TMDB; ids aren't model inputs).
+    Kept as []   list columns (franchise, the settings, the tmdb_ crew lists,
+                 ...). An empty list already means "none".
+
+Medians:
+    Taken over the movies that have a value. A group (year + genre, or genre)
+    is used only when it has at least MIN_GROUP_SIZE such movies; otherwise the
+    next, wider one is: year + genre, then genre, then all movies. Year comes
+    from chart_date; genre is the filled genre above.
+
+Usage (from the repo root), after adjusting the settings below:
+    python data/prep/fill_nulls.py
+"""
+
+import json
+import sys
+from pathlib import Path
+
+import pandas as pd
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from find_nulls import empty_counts  # noqa: E402
+
+DATA_DIR = Path(__file__).resolve().parent.parent
+
+
+def data_file(name: str) -> Path:
+    """data/<name>, or data/sample_data/sample_<name> when IS_SAMPLE_RUN is True."""
+    return DATA_DIR / "sample_data" / f"sample_{name}" if IS_SAMPLE_RUN else DATA_DIR / name
+
+
+# --- Settings: edit these before a run ---------------------------------------
+IS_SAMPLE_RUN = False  # True: read and write the sample files (data/sample_data/sample_<name>) instead of the real ones
+CLEANED_PATH = data_file("movie_data_cleaned.csv")
+FILLED_PATH = data_file("movie_data_filled.csv")
+MIN_GROUP_SIZE = 5  # movies with a value needed before a group's median is used
+DEFAULT_LANGUAGE = "en"  # tmdb_original_language when languages is empty too
+UNKNOWN = "Unknown"
+# ------------------------------------------------------------------------------
+
+CRITIC_SCORES = ["imdb_rating", "metascore", "rotten_tomatoes"]  # all out of 100 after initial_cleaning.py
+UNKNOWN_COLUMNS = ["subgenre", "source", "production_method", "creative_type"]
+NONE_SOURCE_COLUMNS = ["genres_source", "languages_source", "companies_source", "countries_source"]
+DROPPED_COLUMNS = ["opening_theaters", "max_theaters", "avg_theater_run"]
+
+# TMDB genre -> The Numbers' genre. TV Movie has no match and is skipped.
+TMDB_TO_NUMBERS_GENRE = {
+    "Action": "Action",
+    "Adventure": "Adventure",
+    "Animation": "Adventure",  # The Numbers files most animated family films under Adventure
+    "Comedy": "Comedy",
+    "Crime": "Thriller/Suspense",
+    "Documentary": "Documentary",
+    "Drama": "Drama",
+    "Family": "Adventure",
+    "Fantasy": "Adventure",
+    "History": "Drama",
+    "Horror": "Horror",
+    "Music": "Musical",
+    "Mystery": "Thriller/Suspense",
+    "Romance": "Drama",
+    "Science Fiction": "Action",  # The Numbers puts science fiction in creative_type
+    "Thriller": "Thriller/Suspense",
+    "War": "Drama",
+    "Western": "Western",
+}
+# The Numbers has these as creative types, not genres: ["Science Fiction", "Horror"] -> Horror.
+WEAK_TMDB_GENRES = {"Science Fiction", "Fantasy", "Family"}
+
+REQUIRED_COLUMNS = [
+    "chart_date",
+    "genre",
+    "genres",
+    "languages",
+    "inflation_adjusted_production_budget",
+    "budget_source",
+    "running_time",
+    "runtime_source",
+    "tmdb_original_language",
+    *CRITIC_SCORES,
+    *UNKNOWN_COLUMNS,
+    *NONE_SOURCE_COLUMNS,
+]
+
+
+# ---------------------------------------------------------------------------
+# Single columns
+# ---------------------------------------------------------------------------
+def json_items(cell) -> list:
+    """'["a", "b"]' -> ["a", "b"]; blank or unreadable -> []."""
+    if pd.isna(cell):
+        return []
+    try:
+        items = json.loads(cell)
+    except ValueError:
+        return []
+    return items if isinstance(items, list) else []
+
+
+def numbers_genre(tmdb_genres: list) -> str | None:
+    """The Numbers' genre closest to a movie's TMDB genres; None if none match.
+    TMDB lists the main genre first, but WEAK_TMDB_GENRES are only used when
+    nothing more specific is listed."""
+    if "Romance" in tmdb_genres and "Comedy" in tmdb_genres:
+        return "Romantic Comedy"
+    for name in sorted(tmdb_genres, key=lambda n: n in WEAK_TMDB_GENRES):  # stable: keeps TMDB's order otherwise
+        if name in TMDB_TO_NUMBERS_GENRE:
+            return TMDB_TO_NUMBERS_GENRE[name]
+    return None
+
+
+def filled_genre(df: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
+    """(genre, genre_source): The Numbers' genre, else one from TMDB's genres, else Unknown."""
+    numbers = df["genre"]
+    tmdb = df["genres"].map(lambda cell: numbers_genre(json_items(cell)))
+    genre = numbers.fillna(tmdb).fillna(UNKNOWN)
+    source = pd.Series("default", index=df.index, dtype="string")
+    source[tmdb.notna()] = "tmdb"
+    source[numbers.notna()] = "the-numbers"
+    return genre.astype("string"), source
+
+
+def critical_score(df: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
+    """(average of the critic scores a movie has, how many it has)."""
+    scores = df[CRITIC_SCORES].apply(pd.to_numeric, errors="coerce")
+    return scores.mean(axis=1).round(1), scores.notna().sum(axis=1).astype("Int64")
+
+
+def group_median(values: pd.Series, groupings: list[list[pd.Series]]) -> pd.Series:
+    """For each row, the median of values in its group, trying each grouping in
+    turn (narrowest first) and falling back to the median of all values. A group
+    counts only when it has at least MIN_GROUP_SIZE values."""
+    result = pd.Series(float("nan"), index=values.index)
+    for keys in groupings:
+        grouped = values.groupby(keys, dropna=False)
+        size = grouped.transform("count")
+        median = grouped.transform("median")
+        result = result.fillna(median.where(size >= MIN_GROUP_SIZE))
+    return result.fillna(values.median())
+
+
+# ---------------------------------------------------------------------------
+# Putting it together
+# ---------------------------------------------------------------------------
+def fill(df: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int]]:
+    """Return (filled data, how many cells each step filled)."""
+    filled: dict[str, int] = {}
+
+    genre, genre_source = filled_genre(df)
+    filled["genre from TMDB"] = int((genre_source == "tmdb").sum())
+    filled["genre Unknown"] = int((genre_source == "default").sum())
+    year = df["chart_date"].astype("string").str[:4]
+
+    budget = pd.to_numeric(df["inflation_adjusted_production_budget"], errors="coerce")
+    budget_missing = budget.isna()
+    budget = budget.fillna(group_median(budget, [[year, genre], [genre]])).round().astype("Int64")
+    budget_source = df["budget_source"].mask(budget_missing, "median")
+    filled["budget (median)"] = int(budget_missing.sum())
+
+    runtime = pd.to_numeric(df["running_time"], errors="coerce")
+    runtime_missing = runtime.isna()
+    runtime = runtime.fillna(group_median(runtime, [[genre]])).round().astype("Int64")
+    runtime_source = df["runtime_source"].mask(runtime_missing, "median")
+    filled["running_time (median)"] = int(runtime_missing.sum())
+
+    first_language = df["languages"].map(lambda cell: next(iter(json_items(cell)), None))
+    language = df["tmdb_original_language"].fillna(first_language).fillna(DEFAULT_LANGUAGE)
+    filled["tmdb_original_language"] = int(df["tmdb_original_language"].isna().sum())
+
+    score, score_count = critical_score(df)
+
+    # Each input column -> the column(s) that replace it, in the same position.
+    replacements: dict[str, dict[str, pd.Series]] = {
+        "inflation_adjusted_production_budget": {
+            "inflation_adjusted_production_budget": budget,
+            "budget_missing": budget_missing,
+        },
+        "budget_source": {"budget_source": budget_source},
+        "running_time": {"running_time": runtime},
+        "runtime_source": {"runtime_source": runtime_source},
+        "genre": {"genre": genre, "genre_source": genre_source},
+        "tmdb_original_language": {"tmdb_original_language": language},
+        "rotten_tomatoes": {
+            "rotten_tomatoes": df["rotten_tomatoes"],
+            "critical_score": score,
+            "critical_score_count": score_count,
+        },
+    }
+    for name in UNKNOWN_COLUMNS:
+        filled[f"{name} Unknown"] = int(df[name].isna().sum())
+        replacements[name] = {name: df[name].fillna(UNKNOWN)}
+    for name in NONE_SOURCE_COLUMNS:
+        filled[f"{name} none"] = int(df[name].isna().sum())
+        replacements[name] = {name: df[name].fillna("none")}
+
+    columns: dict[str, pd.Series] = {}
+    for name in df.columns:
+        if name in DROPPED_COLUMNS:
+            continue
+        columns.update(replacements.get(name, {name: df[name]}))
+    return pd.DataFrame(columns, index=df.index), filled
+
+
+def print_summary(raw: pd.DataFrame, result: pd.DataFrame, filled: dict[str, int]) -> None:
+    print(f"{len(result):,} rows, {len(raw.columns)} columns in, {len(result.columns)} out")
+    print(f"Dropped: {', '.join(c for c in raw.columns if c not in result.columns)}")
+    print(f"Added:   {', '.join(c for c in result.columns if c not in raw.columns)}")
+
+    print("\nCells filled:")
+    width = max(len(name) for name in filled)
+    for name, count in filled.items():
+        print(f"  {name:{width}}  {count:>6,}")
+
+    print("\ncritical_score_count (how many of imdb_rating, metascore, rotten_tomatoes):",
+          {int(k): int(v) for k, v in result["critical_score_count"].value_counts().sort_index().items()})
+    print(f"critical_score blank (no critic score at all): {int(result['critical_score'].isna().sum()):,}")
+    print("genre_source:", result["genre_source"].value_counts().to_dict())
+
+    # String columns so empty_counts can check them for blanks and [] the same way find_nulls.py does.
+    counts = empty_counts(result.astype("string"))
+    still_blank = counts[counts["blank"] > 0]
+    if len(still_blank):
+        print("\nStill blank (on purpose; empty lists [] aren't listed):")
+        for row in still_blank.sort_values("blank", ascending=False, kind="stable").itertuples():
+            print(f"  {row.Index}: {row.blank:,}")
+
+
+def main() -> int:
+    if not CLEANED_PATH.exists():
+        sys.exit(f"{CLEANED_PATH} not found. Run data/prep/initial_cleaning.py first, or change CLEANED_PATH.")
+    if CLEANED_PATH.resolve() == FILLED_PATH.resolve():
+        sys.exit("FILLED_PATH must be a different file from CLEANED_PATH.")
+
+    raw = pd.read_csv(CLEANED_PATH, dtype=str, keep_default_na=False, na_values=[""], encoding="utf-8-sig")
+    missing = [name for name in REQUIRED_COLUMNS if name not in raw.columns]
+    if missing:
+        sys.exit(f"{CLEANED_PATH.name} has no {', '.join(missing)} column(s).")
+
+    result, filled = fill(raw)
+    FILLED_PATH.parent.mkdir(parents=True, exist_ok=True)
+    result.to_csv(FILLED_PATH, index=False, encoding="utf-8")  # replaces any earlier output
+    print(f"Wrote {FILLED_PATH}\n")
+    print_summary(raw, result, filled)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
