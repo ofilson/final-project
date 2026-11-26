@@ -42,6 +42,11 @@ What changes (columns not listed are kept as they are, in the same order):
                  budget_multiplier: box office / budget, an outcome, and
                  meaningless where the budget is a median.
                  still_in_release: always False once those rows are dropped.
+                 awards_score: incomplete for recent movies (awards season
+                 comes later) and it mostly follows the critic scores. It is
+                 still in movie_data_cleaned.csv.
+    Kept         inflation_adjusted_opening_weekend and legs are outcomes (known
+                 only after release), kept as prediction targets, not inputs.
     Kept blank   tmdb_id and tmdb_original_title (11 or so movies never found
                  on TMDB; ids aren't model inputs).
     Kept as []   list columns (franchise, the settings, the tmdb_ crew lists,
@@ -54,7 +59,7 @@ Medians:
     from chart_date; genre is the filled genre above.
 
 Usage (from the repo root), after adjusting the settings below:
-    python data/prep/fill_nulls.py
+    python data/prep/make_final_dataset.py
 """
 
 import json
@@ -86,7 +91,8 @@ UNKNOWN = "Unknown"
 CRITIC_SCORES = ["imdb_rating", "metascore", "rotten_tomatoes"]  # all out of 100 after initial_cleaning.py
 UNKNOWN_COLUMNS = ["subgenre", "source", "production_method", "creative_type"]
 NONE_SOURCE_COLUMNS = ["genres_source", "languages_source", "companies_source", "countries_source"]
-DROPPED_COLUMNS = ["opening_theaters", "max_theaters", "avg_theater_run", "budget_multiplier", "still_in_release"]
+DROPPED_COLUMNS = ["opening_theaters", "max_theaters", "avg_theater_run", "budget_multiplier", "still_in_release",
+                   "awards_score"]
 
 # TMDB genre -> The Numbers' genre. TV Movie has no match and is skipped.
 TMDB_TO_NUMBERS_GENRE = {
