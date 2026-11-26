@@ -36,8 +36,14 @@ How to use it:
        from before the run are saved in BACKUP_DIR first.
     4. Rerun data/prep/initial_cleaning.py.
 
-Your rows stay in the review file (with status "fixed") as a record. Rows you
-haven't touched are dropped once the movie is no longer flagged, and newly
+Set use_suggestion to KEEP on a row whose current match is right (most
+"probably fine" rows). It changes nothing and stops the movie being listed.
+
+Finished rows (fixed or kept) move from the review file to LOG_PATH
+(match_review_log.csv), so the review file only holds what still needs you.
+A movie in the log isn't listed again, even if it is still flagged; delete its
+row from the log to review it again. Rows with an error stay in the review
+file. Untouched rows are dropped once the movie is no longer flagged, and newly
 flagged movies are added. Suggestions are only searched for once per movie;
 clear suggestion_notes to search again.
 
@@ -78,6 +84,7 @@ RATINGS_PATH = data_file("ratings.csv")
 INFO_PATH = data_file("info.csv")
 TMDB_NOT_FOUND_PATH = data_file("tmdb_not_found.csv")
 REVIEW_PATH = data_file("match_review.csv")
+LOG_PATH = data_file("match_review_log.csv")  # finished rows (fixed or kept) are moved here
 BACKUP_DIR = MOVIE_DATA_PATH.parent / "backups"  # a dated folder of copies is made here before files are changed
 MAX_CANDIDATES = 5  # TMDB search results looked at in detail per flagged movie
 SUGGESTION_YEAR_RANGE = 1  # search results released more than this many years off are ignored
@@ -85,6 +92,7 @@ MIN_SUGGESTION_SCORE = 4  # weaker best matches aren't suggested (see score_cand
 # ------------------------------------------------------------------------------
 
 NONE = "none"  # typed into new_imdb_id / new_tmdb_id: remove that source's data
+KEEP = "keep"  # typed into use_suggestion: the current match is right
 FROM_IMDB = "from imdb"  # internal: redo the TMDB match from the new IMDb id
 
 SHOWN_COLUMNS = [  # rewritten from the current data on every run
@@ -296,6 +304,12 @@ def is_done(files: Files, key: Key, imdb_request: str | None, tmdb_request: str 
 
 def wants_change(row: dict) -> bool:
     return any(row[c].strip() for c in ("use_suggestion", "new_imdb_id", "new_tmdb_id"))
+
+
+def is_keep(row: dict) -> bool:
+    """use_suggestion = KEEP: the current match is right, nothing to change."""
+    return row["use_suggestion"].strip().lower() == KEEP and not row["new_imdb_id"].strip() \
+        and not row["new_tmdb_id"].strip()
 
 
 def apply_fix(files: Files, clients: Clients, key: Key, imdb_request: str | None,
@@ -512,6 +526,8 @@ def status(files: Files, key: Key, row: dict, reason: str, error: str | None) ->
     """to review / fixed / pending / error: ..."""
     if error:
         return f"error: {error}"
+    if is_keep(row):
+        return "kept"
     if not wants_change(row):
         return "to review"
     try:
@@ -540,6 +556,18 @@ def read_review(files: Files) -> tuple[dict[Key, dict], list[dict]]:
     return matched, stray
 
 
+def read_log(files: Files) -> dict[Key, dict]:
+    """Rows finished on earlier runs, by movie."""
+    if not LOG_PATH.exists():
+        return {}
+    _, rows = tmdb.read_csv(LOG_PATH)
+    log = {}
+    for row in rows:
+        row = {name: row.get(name, "") for name in REVIEW_FIELDNAMES}
+        log[files.match_key(row) or row_key(row)] = row
+    return log
+
+
 def main() -> int:
     load_dotenv()
     files = Files()
@@ -551,7 +579,7 @@ def main() -> int:
     # 1. Apply your edits.
     try:
         for key, row in review.items():
-            if not wants_change(row):
+            if not wants_change(row) or is_keep(row):
                 continue
             try:
                 imdb_request, tmdb_request = requested(row)
@@ -568,18 +596,28 @@ def main() -> int:
     finally:
         files.save()
 
-    # 2. Rebuild the review file from the (fixed) data.
+    # 2. Rebuild the review file from the (fixed) data. Finished rows (fixed or
+    #    kept) move to the log, and movies in the log aren't listed again.
+    log = read_log(files)
+    logged_now = 0
     reasons = flag_reasons(files)
     rows, row_keys, to_suggest = [], [], []
     for movie in files.movies:
         key = row_key(movie)
         row, reason = review.get(key), reasons.get(key, "")
+        if row is None and key in log:
+            continue  # reviewed on an earlier run
         has_input = row is not None and any(row[c].strip() for c in YOUR_COLUMNS)
         if not reason and not has_input:
             continue
         row = row or {name: "" for name in REVIEW_FIELDNAMES}
         row.update(shown_values(files, key, reason))
         row["status"] = status(files, key, row, reason, errors.get(key))
+        if row["status"].startswith(("fixed", "kept")):
+            row["check"], row["row"] = "done", ""
+            log[key] = row
+            logged_now += 1
+            continue
         if reason and not row["suggestion_notes"].strip():
             to_suggest.append((key, row))
         rows.append(row)
@@ -602,12 +640,17 @@ def main() -> int:
     for number, row in enumerate(rows + stray, start=2):  # row 1 is the header
         row["row"] = str(number)
     tmdb.write_csv(REVIEW_PATH, REVIEW_FIELDNAMES, [no_semicolons(r) for r in rows + stray])
+    if logged_now:
+        tmdb.write_csv(LOG_PATH, REVIEW_FIELDNAMES, [no_semicolons(r) for r in files.in_order(log.values())])
 
     statuses = pd.Series([r["status"].split(":")[0].split(",")[0] for r in rows + stray]).value_counts().to_dict()
     checks = pd.Series([r["check"] for r in rows]).value_counts().to_dict()
-    print(f"\n{fixed} movie(s) fixed this run. Wrote {REVIEW_PATH}: {len(rows) + len(stray)} row(s)")
-    print(f"  status: {statuses}")
-    print(f"  check:  {checks}")
+    print(f"\n{fixed} movie(s) fixed this run. {logged_now} finished row(s) moved to {LOG_PATH.name} "
+          f"({len(log)} in total).")
+    print(f"Wrote {REVIEW_PATH}: {len(rows) + len(stray)} row(s) still to review")
+    if rows or stray:
+        print(f"  status: {statuses}")
+        print(f"  check:  {checks}")
     if errors or stray:
         print("Rows with status \"error\" need another look.")
     return 1 if errors or stray else 0
