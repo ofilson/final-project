@@ -19,7 +19,8 @@ What changes (columns not listed are kept as they are, in the same order):
     Theaters     theater_counts becomes opening_theaters, max_theaters and
                  avg_theater_run (weeks).
     Rating       just the rating: G, PG, PG-13, R, NC-17 or NR. TV and old
-                 ratings are mapped to the closest one (TV-MA -> R, ...).
+                 ratings are mapped to the closest one (TV-MA -> R, ...). A
+                 blank rating (none listed) is NR as well.
     Runtime      running_time in minutes: OMDb's runtime (omdb_runtime), else The
                  Numbers' running_time, else tmdb_runtime. The Numbers' runtime
                  is often wrong (Tenet: 110 instead of 150). It is still the one
@@ -394,7 +395,9 @@ def clean(df: pd.DataFrame, reviewed: pd.Series | None = None) -> tuple[pd.DataF
         "inflation_adjusted_domestic_box_office": {
             "inflation_adjusted_domestic_box_office": adjusted_domestic.round().astype("Int64"),
         },
-        "rating": {"rating": df["rating"].map(simple_rating).astype("string")},
+        # Blank means The Numbers lists no MPA rating, i.e. not rated. A rating that
+        # is there but isn't recognised stays blank, so print_summary warns about it.
+        "rating": {"rating": df["rating"].map(simple_rating).astype("string").mask(df["rating"].isna(), "NR")},
         "running_time": {"running_time": running_time.round().astype("Int64")},
         "imdb_rating": {"imdb_rating": (first_number(df["imdb_rating"]) * 10).round(1)},
         "metascore": {"metascore": first_number(df["metascore"])},
