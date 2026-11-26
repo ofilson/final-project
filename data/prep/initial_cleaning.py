@@ -39,11 +39,14 @@ What changes (columns not listed are kept as they are, in the same order):
                  single labels) are kept as they are.
     Countries    countries: TMDB, else The Numbers, else OMDb, with names made
                  consistent ("United States of America" -> "United States").
-    Languages    languages: ISO 639-1 codes ("en", "ja") from TMDB's spoken
-                 languages, else The Numbers', else OMDb's (see
-                 language_codes.py; Cantonese is "cn", as TMDB has it). Names
-                 with no code (e.g. Teochew) are left out and listed in the
-                 summary. tmdb_original_language (already a code) is kept.
+    Languages    languages: codes from TMDB's spoken languages, else The
+                 Numbers', else OMDb's. Two-letter ISO 639-1 codes ("en", "ja")
+                 where there is one, else three-letter ISO 639-2/3 codes ("arc"
+                 Aramaic, "ase" American Sign Language); see language_codes.py.
+                 Cantonese is "cn", as TMDB has it. "No Language", "None" and
+                 "Silent" are left out; any other name without a code is left
+                 out and listed in the summary. tmdb_original_language (already
+                 a code) is kept.
     Companies    companies: TMDB, else The Numbers.
     Title        movie_name, else tmdb_title when the box office row has none.
     Lists        list columns become JSON arrays, e.g. ["Action", "Drama"]
@@ -91,7 +94,7 @@ from pathlib import Path
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from language_codes import language_code  # noqa: E402
+from language_codes import is_language, join_inverted_names, language_code  # noqa: E402
 
 DATA_DIR = Path(__file__).resolve().parent.parent
 
@@ -228,6 +231,8 @@ OTHER_RATINGS = {
     "NOT RATED": "NR",
     "UNRATED": "NR",
     "OPEN": "NR",  # The Numbers: released without an MPA rating
+    "13+": "PG-13",  # OMDb, streaming-style age ratings
+    "16+": "R",
     "NR": "NR",
     "APPROVED": "NR",
     "PASSED": "NR",
@@ -363,9 +368,18 @@ def first_filled(candidates: list[tuple[str, pd.Series]]) -> tuple[pd.Series, pd
     return value, source
 
 
+def source_text(df: pd.DataFrame, column: str, separator: str) -> pd.Series:
+    """A source column ready to split. Comma-separated language columns first get
+    ISO's inverted names rejoined ("Greek, Ancient" -> "Ancient Greek")."""
+    text = optional(df, column)
+    if separator == "," and column in {c for _, c, _ in LANGUAGE_SOURCES}:
+        text = text.map(lambda t: t if pd.isna(t) else join_inverted_names(t))
+    return text
+
+
 def merged_list(df: pd.DataFrame, sources: list[tuple[str, str, str]], convert=None) -> tuple[pd.Series, pd.Series]:
     """A JSON list column (and its source) from the first source with any items."""
-    value, source = first_filled([(name, split_list(optional(df, column), sep, convert))
+    value, source = first_filled([(name, split_list(source_text(df, column, sep), sep, convert))
                                   for name, column, sep in sources])
     return value.map(lambda items: json.dumps(items if isinstance(items, list) else [], ensure_ascii=False)), source
 
@@ -563,10 +577,11 @@ def print_summary(raw: pd.DataFrame, cleaned: pd.DataFrame, factors: pd.DataFram
                   f"{sorted(unknown.unique())[:10]}")
     unknown_languages = set()
     for _, column, separator in LANGUAGE_SOURCES:
-        names = split_list(optional(raw, column), separator).explode().dropna()
-        unknown_languages |= {n for n in names.unique() if language_code(n) is None and n != "No Language"}
+        names = split_list(source_text(raw, column, separator), separator).explode().dropna()
+        unknown_languages |= {n for n in names.unique() if is_language(n) and language_code(n) is None}
     if unknown_languages:
-        print(f"Languages with no ISO 639-1 code (left out of languages): {sorted(unknown_languages)}")
+        print(f"WARNING: languages with no code (left out of languages; add them to "
+              f"data/prep/language_codes.py): {sorted(unknown_languages)}")
     print("Running time blank:", int(cleaned["running_time"].isna().sum()))
     print(f"Still in release (opened under {STILL_IN_RELEASE_WEEKS} weeks before scraping):",
           int(cleaned["still_in_release"].sum()))
