@@ -46,7 +46,8 @@ from sklearn.pipeline import Pipeline
 from sklearn.tree import DecisionTreeRegressor
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from features import TARGETS, add_derived, dataset_path, holdout_split, load_dataset, make_preprocessor  # noqa: E402
+from features import (TARGETS, add_derived, dataset_path, describe_features, describe_preprocessor,  # noqa: E402
+                      heading, holdout_split, load_dataset, make_preprocessor)
 
 # --- Settings: edit these before a run ---------------------------------------
 IS_SAMPLE_RUN = False  # True: use data/sample_data/sample_final_dataset.csv instead of data/final_dataset.csv
@@ -79,11 +80,14 @@ def scores(actual: pd.Series, predicted_log: np.ndarray) -> dict[str, float]:
 def main() -> int:
     if not DATASET_PATH.exists():
         sys.exit(f"{DATASET_PATH} not found. Run data/prep/make_final_dataset.py first.")
-    df = load_dataset(DATASET_PATH)
-    train, holdout, cutoff = holdout_split(df)
-    print(f"{len(df):,} movies: {len(train):,} for training (to {train['chart_date'].max():%Y-%m-%d}), "
-          f"{len(holdout):,} in the holdout (from {cutoff:%Y-%m-%d})")
+    df = load_dataset(DATASET_PATH, report=True)
+    train, holdout, cutoff = holdout_split(df, report=True)
+    train_X, holdout_X = add_derived(train), add_derived(holdout)
+    describe_features(train_X, holdout_X)
 
+    heading("4. Tuning")
+    print(f"Target: log1p({TARGET}). Grid search over {PARAM_GRID}")
+    print(f"with {CV_SPLITS} time-ordered folds: each trains on earlier movies and is scored on the next block.")
     pipeline = Pipeline([
         ("features", make_preprocessor()),
         ("tree", DecisionTreeRegressor(random_state=RANDOM_STATE)),
@@ -96,18 +100,27 @@ def main() -> int:
         refit="rmse",
         n_jobs=-1,
     )
-    search.fit(add_derived(train), np.log1p(train[TARGET]))
+    search.fit(train_X, np.log1p(train[TARGET]))
 
     best = search.best_index_
     results = search.cv_results_
     print(f"\nBest settings: {search.best_params_}")
     print(f"Cross-validation: RMSE (log) {-results['mean_test_rmse'][best]:.3f} "
           f"± {results['std_test_rmse'][best]:.3f}, R2 (log) {results['mean_test_r2'][best]:.3f}")
+    print("Best settings, scored on each fold:")
+    dates = train["chart_date"]
+    for i, (fit_rows, score_rows) in enumerate(TimeSeriesSplit(n_splits=CV_SPLITS).split(train_X)):
+        print(f"  fold {i + 1}: trained on {len(fit_rows):>5,} movies to {dates[fit_rows[-1]]:%Y-%m-%d}, scored on "
+              f"{len(score_rows):,} from {dates[score_rows[0]]:%Y-%m-%d} to {dates[score_rows[-1]]:%Y-%m-%d}: "
+              f"RMSE (log) {-results[f'split{i}_test_rmse'][best]:.3f}")
 
     model = search.best_estimator_
-    predicted_log = model.predict(add_derived(holdout))
+    describe_preprocessor(model.named_steps["features"])
+
+    heading("6. Holdout")
+    predicted_log = model.predict(holdout_X)
     holdout_scores = scores(holdout[TARGET], predicted_log)
-    print("\nHoldout:")
+    print("Holdout scores:")
     print(f"  RMSE (log)           {holdout_scores['rmse_log']:.3f}")
     print(f"  R2 (log)             {holdout_scores['r2_log']:.3f}")
     print(f"  MAE                  ${holdout_scores['mae_dollars']:,.0f}")
@@ -116,7 +129,8 @@ def main() -> int:
     tree = model.named_steps["tree"]
     importances = pd.Series(tree.feature_importances_, index=model.named_steps["features"].get_feature_names_out())
     importances = importances[importances > 0].sort_values(ascending=False)
-    print(f"\nTree: depth {tree.get_depth()}, {tree.get_n_leaves()} leaves, "
+    heading("7. Tree")
+    print(f"Tree: depth {tree.get_depth()}, {tree.get_n_leaves()} leaves, "
           f"{len(importances)} of {tree.n_features_in_} features used")
     print(f"Top {TOP_FEATURES} feature importances:")
     for name, value in importances.head(TOP_FEATURES).items():
