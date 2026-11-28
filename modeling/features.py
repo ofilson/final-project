@@ -41,6 +41,9 @@ Columns not used as inputs (see FEATURE_COLUMNS for the ones that are):
     Gen 1        tmdb_keywords, companies beyond the top ones, and the people
                  columns (cast and crew, names and ids): too many values that
                  each appear in only a few movies. See FUTURE_ENHANCEMENTS.md.
+                 production_detail: many of its labels are only known after
+                 release ("Famously Bad") or from watching the film ("Scene in
+                 End Credits", "Unnamed Character").
 """
 
 import json
@@ -61,7 +64,6 @@ MIN_LIST_ITEM_COUNT = 20  # training movies a list item (genre, studio, ...) nee
 # List column -> most items it gets columns for (the most common ones); None = no limit.
 LIST_COLUMNS = {
     "genres": None,
-    "production_detail": 25,
     "social_setting": 25,
     "geographical_setting": 15,
     "time_period_setting": 15,
