@@ -8,6 +8,9 @@ FINAL_PATH to check this script's output.
 Rows dropped (before anything is filled, so medians only use the movies kept):
     still_in_release   its box office may still grow, so it isn't final.
     no critic score    none of imdb_rating, metascore and rotten_tomatoes.
+    suspect match      tmdb_suspect_match is True: its tmdb_ columns may
+                       describe another movie. Review them with
+                       data/import/fix_matches.py to keep the movie.
 
 What changes (columns not listed are kept as they are, in the same order):
     Critics      critical_score (after rotten_tomatoes): the average of
@@ -41,7 +44,8 @@ What changes (columns not listed are kept as they are, in the same order):
                  are only known after release, so they aren't model inputs.
                  budget_multiplier: box office / budget, an outcome, and
                  meaningless where the budget is a median.
-                 still_in_release: always False once those rows are dropped.
+                 still_in_release and tmdb_suspect_match: always False once
+                 those rows are dropped.
                  awards_score: incomplete for recent movies (awards season
                  comes later) and it mostly follows the critic scores. It is
                  still in movie_data_cleaned.csv.
@@ -92,7 +96,7 @@ CRITIC_SCORES = ["imdb_rating", "metascore", "rotten_tomatoes"]  # all out of 10
 UNKNOWN_COLUMNS = ["subgenre", "source", "production_method", "creative_type"]
 NONE_SOURCE_COLUMNS = ["genres_source", "languages_source", "companies_source", "countries_source"]
 DROPPED_COLUMNS = ["opening_theaters", "max_theaters", "avg_theater_run", "budget_multiplier", "still_in_release",
-                   "awards_score"]
+                   "awards_score", "tmdb_suspect_match"]
 
 # TMDB genre -> The Numbers' genre. TV Movie has no match and is skipped.
 TMDB_TO_NUMBERS_GENRE = {
@@ -121,6 +125,7 @@ WEAK_TMDB_GENRES = {"Science Fiction", "Fantasy", "Family"}
 REQUIRED_COLUMNS = [
     "chart_date",
     "still_in_release",
+    "tmdb_suspect_match",
     "genre",
     "genres",
     "languages",
@@ -199,11 +204,13 @@ def kept_rows(df: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int]]:
     dropped for more than one reason is counted under the first."""
     in_release = df["still_in_release"].str.strip().str.lower() == "true"
     no_score = df[CRITIC_SCORES].apply(pd.to_numeric, errors="coerce").isna().all(axis=1)
+    suspect = df["tmdb_suspect_match"].fillna("").str.strip().str.lower() == "true"
     dropped = {
         "still_in_release": int(in_release.sum()),
         "no critic score": int((no_score & ~in_release).sum()),
+        "suspect match": int((suspect & ~no_score & ~in_release).sum()),
     }
-    return df[~in_release & ~no_score], dropped
+    return df[~in_release & ~no_score & ~suspect], dropped
 
 
 def fill(df: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int]]:
