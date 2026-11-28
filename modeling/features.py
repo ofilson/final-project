@@ -14,7 +14,10 @@ Steps:
     add_derived        stateless columns built from one movie's own values
                        (release year and month, franchise flag, counts, ...).
     make_preprocessor  the encoders that learn from the training data
-                       (one-hot categories and multi-hot list items). They go
+                       (one-hot categories and multi-hot list items). Unknown
+                       (a blank The Numbers left) is 0 in every one-hot
+                       column: blanks are far more common in older films, so
+                       they aren't used as a signal. The encoders go
                        inside the model pipeline, so in cross-validation each
                        fold learns its categories from its own training part.
 
@@ -280,14 +283,58 @@ class MultiHotEncoder(BaseEstimator, TransformerMixin):
         return np.array([f"{self.feature_name_in_}={item}" for item in self.items_], dtype=object)
 
 
+class KnownOneHotEncoder(BaseEstimator, TransformerMixin):
+    """One-hot encode one category column, where UNKNOWN means "no category":
+    those movies are left out when the categories are learned and get 0 in
+    every column, so the model can't use "The Numbers left this blank" as a
+    signal (older, smaller films are blank far more often than recent ones).
+
+    Categories in fewer than min_frequency training movies, and ones first seen
+    in new data, share one <column>_infrequent_sklearn column. min_frequency
+    None means MIN_CATEGORY_COUNT, read when fitting."""
+
+    def __init__(self, min_frequency: int | None = None):
+        self.min_frequency = min_frequency
+
+    @staticmethod
+    def _column(X) -> pd.Series:
+        column = X.iloc[:, 0] if isinstance(X, pd.DataFrame) else pd.Series(np.asarray(X).ravel())
+        return column.astype(object).reset_index(drop=True)
+
+    def fit(self, X, y=None):
+        column = self._column(X)
+        self.feature_name_in_ = X.columns[0] if isinstance(X, pd.DataFrame) else "category"
+        self.min_frequency_ = MIN_CATEGORY_COUNT if self.min_frequency is None else self.min_frequency
+        known = column[column != UNKNOWN]
+        self.n_unknown_ = int(len(column) - len(known))
+        self.encoder_ = None
+        if len(known):
+            self.encoder_ = OneHotEncoder(handle_unknown="infrequent_if_exist", min_frequency=self.min_frequency_,
+                                          sparse_output=False)
+            self.encoder_.fit(known.to_frame(self.feature_name_in_))
+        return self
+
+    def transform(self, X):
+        column = self._column(X)
+        if self.encoder_ is None:
+            return np.zeros((len(column), 0))
+        encoded = self.encoder_.transform(column.to_frame(self.feature_name_in_))
+        encoded[(column == UNKNOWN).to_numpy()] = 0
+        return encoded
+
+    def get_feature_names_out(self, input_features=None):
+        if self.encoder_ is None:
+            return np.array([], dtype=object)
+        return self.encoder_.get_feature_names_out()
+
+
 def make_preprocessor() -> ColumnTransformer:
-    """Encoders for add_derived's output. Unknown or rare categories share one
-    "infrequent" column; list items below MIN_LIST_ITEM_COUNT are left out."""
-    one_hot = OneHotEncoder(handle_unknown="infrequent_if_exist", min_frequency=MIN_CATEGORY_COUNT,
-                            sparse_output=False)
+    """Encoders for add_derived's output. Categories: one-hot, rare ones share an
+    "infrequent" column and Unknown is all zeros. Lists: multi-hot, items below
+    MIN_LIST_ITEM_COUNT are left out."""
     transformers = [
         ("numeric", "passthrough", NUMERIC_COLUMNS + BINARY_COLUMNS),
-        ("categorical", one_hot, CATEGORICAL_COLUMNS),
+        *[(name, KnownOneHotEncoder(), [name]) for name in CATEGORICAL_COLUMNS],
         *[(name, MultiHotEncoder(max_items=limit), [name]) for name, limit in LIST_COLUMNS.items()],
     ]
     return ColumnTransformer(transformers, verbose_feature_names_out=False)
@@ -304,16 +351,24 @@ def describe_preprocessor(preprocessor: ColumnTransformer) -> None:
     passthrough = NUMERIC_COLUMNS + BINARY_COLUMNS
     print(f"Numeric and 0/1: {len(passthrough)} columns, passed through unchanged")
 
-    one_hot = preprocessor.named_transformers_["categorical"]
     print(f"\nOne-hot (a category needs {MIN_CATEGORY_COUNT}+ training movies for its own column; rarer ones "
-          f"and ones first seen in new data share <column>_infrequent_sklearn):")
-    infrequent = getattr(one_hot, "infrequent_categories_", [None] * len(CATEGORICAL_COLUMNS))
-    for name, categories, rare in zip(CATEGORICAL_COLUMNS, one_hot.categories_, infrequent):
+          f"and ones first seen in new data share <column>_infrequent_sklearn; {UNKNOWN} gets no column and is "
+          f"0 in all of them):")
+    for name in CATEGORICAL_COLUMNS:
+        encoder = preprocessor.named_transformers_[name]
+        unknown = f"  {'':24}     {encoder.n_unknown_:,} {UNKNOWN} movie(s) encoded as all zeros"
+        if encoder.encoder_ is None:
+            print(f"  {name:24}   0 columns: every training movie is {UNKNOWN}")
+            continue
+        categories = encoder.encoder_.categories_[0]
+        rare = getattr(encoder.encoder_, "infrequent_categories_", [None])[0]
         rare = [] if rare is None else list(rare)
         kept = [c for c in categories if c not in set(rare)]
         print(f"  {name:24} {len(kept) + bool(rare):>3} columns: {short_list(kept)}")
         if rare:
             print(f"  {'':24}     {len(rare)} grouped as infrequent: {short_list(rare, 4)}")
+        if encoder.n_unknown_:
+            print(unknown)
 
     print(f"\nMulti-hot (an item needs {MIN_LIST_ITEM_COUNT}+ training movies, and only the most common are kept "
           f"up to the limit in LIST_COLUMNS; the rest are left out):")
