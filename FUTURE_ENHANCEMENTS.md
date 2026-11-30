@@ -17,6 +17,10 @@ Track-record features must only use movies released *before* the one being predi
 - **COVID years:** drop 2020–2021 from training, or add a flag for them. Those years have 88 and 132 movies (about 250 in a normal year), and their box office reflects theater closures, not the films.
 - **Weight recent years more:** give newer movies more weight in training (`sample_weight`), since the recent market (smaller films, shorter theatrical windows) differs from the 2000s.
 
+## More targets
+- **Opening weekend model:** `inflation_adjusted_opening_weekend`, a separate script like `box_office_tree.py`. It is skewed the same way, so predict its log.
+- **Legs model:** `legs` (domestic total / opening weekend, about 1 to 11), a separate script. Not heavily skewed, so it can be modeled directly.
+
 ## Gen 2 models
 - Random forest and gradient boosting (e.g. `HistGradientBoostingRegressor`, which handles categories natively) in place of the single decision tree.
 - Baselines (planned for a later part of the project) to compare the models against.
