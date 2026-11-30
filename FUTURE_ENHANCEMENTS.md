@@ -13,6 +13,10 @@
 
 Track-record features must only use movies released *before* the one being predicted, or they leak the answer.
 
+## Training data
+- **COVID years:** drop 2020–2021 from training, or add a flag for them. Those years have 88 and 132 movies (about 250 in a normal year), and their box office reflects theater closures, not the films.
+- **Weight recent years more:** give newer movies more weight in training (`sample_weight`), since the recent market (smaller films, shorter theatrical windows) differs from the 2000s.
+
 ## Gen 2 models
 - Random forest and gradient boosting (e.g. `HistGradientBoostingRegressor`, which handles categories natively) in place of the single decision tree.
 - Baselines (planned for a later part of the project) to compare the models against.
