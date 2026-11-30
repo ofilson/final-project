@@ -1,14 +1,15 @@
 """Gen 1 critic score model: a decision tree on what is known before release.
 
-Predicts critical_score (the average of imdb_rating, metascore and
-rotten_tomatoes, all out of 100, using whichever a movie has; see
-data/prep/make_final_dataset.py) from the same features as the box office
+Predicts critical_score (the average percentile rank of imdb_rating,
+metascore and rotten_tomatoes, using whichever a movie has; 75 = better
+reviewed than about 75% of films; see data/prep/make_final_dataset.py) from
+the same features as the box office
 model (features.py). The three scores themselves, and critical_score_count,
 are not inputs.
 
 How it works:
-    Target     critical_score as is (0-100). It isn't skewed like box office,
-               so no log is taken and errors are in points.
+    Target     critical_score as is (0-100). It is already a rank, so no
+               transform is needed, and errors are in percentile points.
     Holdout    the most recent HOLDOUT_SHARE of movies (features.py), the same
                movies as every other model, scored once at the end.
     Tuning     a grid search over PARAM_GRID with time-ordered cross-validation

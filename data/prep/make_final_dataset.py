@@ -13,10 +13,19 @@ Rows dropped (before anything is filled, so medians only use the movies kept):
                        data/import/fix_matches.py to keep the movie.
 
 What changes (columns not listed are kept as they are, in the same order):
-    Critics      critical_score (after rotten_tomatoes): the average of
-                 imdb_rating, metascore and rotten_tomatoes (all out of 100),
-                 using whichever are there. critical_score_count says how many
-                 (1-3). The three scores themselves are left blank when
+    Critics      critical_score (after rotten_tomatoes): the average of the
+                 percentile ranks of imdb_rating, metascore and
+                 rotten_tomatoes, using whichever a movie has. A percentile
+                 rank is the share of the kept movies with that score that
+                 score lower (0-100; ties share the average rank), so 75
+                 means better reviewed than about 75% of films on that site.
+                 Ranks are used because the three are spread very
+                 differently: IMDb ratings bunch together while Rotten
+                 Tomatoes (a percent of positive reviews) spreads out and
+                 piles up near 100, so a plain average would mostly follow
+                 Rotten Tomatoes and depend on which sites a movie has.
+                 critical_score_count says how many (1-3). The three raw
+                 scores are kept as they are and left blank when
                  missing: they are what the model predicts, so they aren't
                  filled.
     Budget       inflation_adjusted_production_budget, when missing, is the
@@ -178,9 +187,20 @@ def filled_genre(df: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
 
 
 def critical_score(df: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
-    """(average of the critic scores a movie has, how many it has)."""
+    """(average percentile rank of the critic scores a movie has, how many it has).
+    Each score is ranked among the movies that have that score; blanks stay blank."""
     scores = df[CRITIC_SCORES].apply(pd.to_numeric, errors="coerce")
-    return scores.mean(axis=1).round(1), scores.notna().sum(axis=1).astype("Int64")
+    ranks = scores.apply(percentile_rank)
+    return ranks.mean(axis=1).round(1), scores.notna().sum(axis=1).astype("Int64")
+
+
+def percentile_rank(values: pd.Series) -> pd.Series:
+    """0-100: the share of the other values that are lower, ties counting half.
+    The lowest score is 0 and the highest 100; blanks stay blank."""
+    count = values.notna().sum()
+    if count < 2:
+        return values.where(values.isna(), 50.0)
+    return (values.rank(method="average") - 1) / (count - 1) * 100
 
 
 def group_median(values: pd.Series, groupings: list[list[pd.Series]]) -> pd.Series:
