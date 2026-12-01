@@ -16,6 +16,8 @@ Track-record features must only use movies released *before* the one being predi
 ## Training data
 - **COVID years:** drop 2020–2021 from training, or add a flag for them. Those years have 88 and 132 movies (about 250 in a normal year), and their box office reflects theater closures, not the films.
 - **Weight recent years more:** give newer movies more weight in training (`sample_weight`), since the recent market (smaller films, shorter theatrical windows) differs from the 2000s.
+- **Critic score by year:** the gen 1 critic score tree predicts 5 points too low on the holdout (median `critical_score` 49.2 in training, 56.7 in the holdout). Print the median score per year, split by source (IMDb, Metascore, Rotten Tomatoes), to see why.
+- **IMDb rating drift:** early IMDb voters are mostly fans, so ratings of recent films may start high and fall over the following years. If the per-year check shows this, options are to leave out IMDb for recent films, adjust ratings by film age, or re-pull ratings later.
 
 ## More targets
 - **Opening weekend model:** `inflation_adjusted_opening_weekend`, a separate script like `box_office_tree.py`. It is skewed the same way, so predict its log.
