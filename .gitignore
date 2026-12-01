@@ -21,3 +21,6 @@ data/import/__pycache__/get_movie_info.cpython-312.pyc
 data/import/__pycache__/get_ratings.cpython-312.pyc
 data/prep/__pycache__/initial_cleaning.cpython-312.pyc
 data/prep/__pycache__/language_codes.cpython-312.pyc
+data/prep/__pycache__/
+modeling/__pycache__/
+modeling/output/

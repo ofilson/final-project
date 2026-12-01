@@ -8,12 +8,24 @@ FINAL_PATH to check this script's output.
 Rows dropped (before anything is filled, so medians only use the movies kept):
     still_in_release   its box office may still grow, so it isn't final.
     no critic score    none of imdb_rating, metascore and rotten_tomatoes.
+    suspect match      tmdb_suspect_match is True: its tmdb_ columns may
+                       describe another movie. Review them with
+                       data/import/fix_matches.py to keep the movie.
 
 What changes (columns not listed are kept as they are, in the same order):
-    Critics      critical_score (after rotten_tomatoes): the average of
-                 imdb_rating, metascore and rotten_tomatoes (all out of 100),
-                 using whichever are there. critical_score_count says how many
-                 (1-3). The three scores themselves are left blank when
+    Critics      critical_score (after rotten_tomatoes): the average of the
+                 percentile ranks of imdb_rating, metascore and
+                 rotten_tomatoes, using whichever a movie has. A percentile
+                 rank is the share of the kept movies with that score that
+                 score lower (0-100; ties share the average rank), so 75
+                 means better reviewed than about 75% of films on that site.
+                 Ranks are used because the three are spread very
+                 differently: IMDb ratings bunch together while Rotten
+                 Tomatoes (a percent of positive reviews) spreads out and
+                 piles up near 100, so a plain average would mostly follow
+                 Rotten Tomatoes and depend on which sites a movie has.
+                 critical_score_count says how many (1-3). The three raw
+                 scores are kept as they are and left blank when
                  missing: they are what the model predicts, so they aren't
                  filled.
     Budget       inflation_adjusted_production_budget, when missing, is the
@@ -41,7 +53,8 @@ What changes (columns not listed are kept as they are, in the same order):
                  are only known after release, so they aren't model inputs.
                  budget_multiplier: box office / budget, an outcome, and
                  meaningless where the budget is a median.
-                 still_in_release: always False once those rows are dropped.
+                 still_in_release and tmdb_suspect_match: always False once
+                 those rows are dropped.
                  awards_score: incomplete for recent movies (awards season
                  comes later) and it mostly follows the critic scores. It is
                  still in movie_data_cleaned.csv.
@@ -92,7 +105,7 @@ CRITIC_SCORES = ["imdb_rating", "metascore", "rotten_tomatoes"]  # all out of 10
 UNKNOWN_COLUMNS = ["subgenre", "source", "production_method", "creative_type"]
 NONE_SOURCE_COLUMNS = ["genres_source", "languages_source", "companies_source", "countries_source"]
 DROPPED_COLUMNS = ["opening_theaters", "max_theaters", "avg_theater_run", "budget_multiplier", "still_in_release",
-                   "awards_score"]
+                   "awards_score", "tmdb_suspect_match"]
 
 # TMDB genre -> The Numbers' genre. TV Movie has no match and is skipped.
 TMDB_TO_NUMBERS_GENRE = {
@@ -121,6 +134,7 @@ WEAK_TMDB_GENRES = {"Science Fiction", "Fantasy", "Family"}
 REQUIRED_COLUMNS = [
     "chart_date",
     "still_in_release",
+    "tmdb_suspect_match",
     "genre",
     "genres",
     "languages",
@@ -173,9 +187,20 @@ def filled_genre(df: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
 
 
 def critical_score(df: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
-    """(average of the critic scores a movie has, how many it has)."""
+    """(average percentile rank of the critic scores a movie has, how many it has).
+    Each score is ranked among the movies that have that score; blanks stay blank."""
     scores = df[CRITIC_SCORES].apply(pd.to_numeric, errors="coerce")
-    return scores.mean(axis=1).round(1), scores.notna().sum(axis=1).astype("Int64")
+    ranks = scores.apply(percentile_rank)
+    return ranks.mean(axis=1).round(1), scores.notna().sum(axis=1).astype("Int64")
+
+
+def percentile_rank(values: pd.Series) -> pd.Series:
+    """0-100: the share of the other values that are lower, ties counting half.
+    The lowest score is 0 and the highest 100; blanks stay blank."""
+    count = values.notna().sum()
+    if count < 2:
+        return values.where(values.isna(), 50.0)
+    return (values.rank(method="average") - 1) / (count - 1) * 100
 
 
 def group_median(values: pd.Series, groupings: list[list[pd.Series]]) -> pd.Series:
@@ -199,11 +224,13 @@ def kept_rows(df: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int]]:
     dropped for more than one reason is counted under the first."""
     in_release = df["still_in_release"].str.strip().str.lower() == "true"
     no_score = df[CRITIC_SCORES].apply(pd.to_numeric, errors="coerce").isna().all(axis=1)
+    suspect = df["tmdb_suspect_match"].fillna("").str.strip().str.lower() == "true"
     dropped = {
         "still_in_release": int(in_release.sum()),
         "no critic score": int((no_score & ~in_release).sum()),
+        "suspect match": int((suspect & ~no_score & ~in_release).sum()),
     }
-    return df[~in_release & ~no_score], dropped
+    return df[~in_release & ~no_score & ~suspect], dropped
 
 
 def fill(df: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int]]:
