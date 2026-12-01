@@ -19,7 +19,12 @@ How it works:
                Budgets filled with a year + genre median (budget_missing)
                count as real ones unless ASSUMED_BUDGETS_IN_BASELINE is False,
                which ranks them below every known budget.
-    Ties       equal predictions or budgets keep the dataset's row order. If
+    Ties       when movies have equal predictions (a decision tree gives every
+               movie in a leaf the same value) or equal budgets (assumed
+               budgets often match), the one with more opening_theaters is
+               picked, for both sides: a booker choosing between two equal
+               options would take the wider release. Only if the theater
+               counts match too does the dataset's row order decide. If
                several movies share the week's top actual value, any of them
                counts as the top movie.
 
@@ -38,6 +43,10 @@ Reported:
     Mean gap      model minus baseline points per week, with a bootstrap 95%
                   interval over weeks. If it includes 0, the holdout can't tell
                   the two apart.
+    One pick      box office only, one movie each: the model's box office pick
+                  vs the single biggest budget. In the points table the
+                  baseline gets two shots at the top grosser (both its picks
+                  are big movies), the model mostly one.
 
 Outputs (in OUTPUT_DIR, which is not committed):
     evaluation_weeks.csv  one row per week: each side's picks, the week's top
@@ -70,19 +79,29 @@ RANDOM_STATE = 42
 
 PICKS = 2  # one per model; the baseline gets the same number
 BUDGET = "inflation_adjusted_production_budget"
+THEATERS = "opening_theaters"
 GOALS = {"box_office": TARGETS["box_office"], "critic_score": TARGETS["critic_score"]}
 MODEL_FILES = {"box_office": "box_office_tree.joblib", "critic_score": "critic_score_tree.joblib"}
 SIDES = ["model", "baseline"]
 
 
-def highest(week: pd.DataFrame, column: str):
-    """Index of the row with the highest `column`; ties keep row order."""
-    return week[column].sort_values(ascending=False, kind="stable").index[0]
+def pick(candidates: pd.DataFrame, column: str, n: int) -> tuple[list, str]:
+    """(indexes of the n rows with the highest `column`, how the last pick was
+    decided). Ties go to more theaters, then row order. How: "clear",
+    "theaters" (tied on `column`, theaters decided) or "row order"."""
+    order = candidates.sort_values([column, "theaters_rank"], ascending=False, kind="stable")
+    chosen = list(order.index[:n])
+    if len(order) <= n:
+        return chosen, "clear"
+    last, runner_up = order.iloc[n - 1], order.iloc[n]
+    if last[column] != runner_up[column]:
+        return chosen, "clear"
+    return chosen, "row order" if last["theaters_rank"] == runner_up["theaters_rank"] else "theaters"
 
 
-def random_hit_chance(movies: int, tops: int) -> float:
-    """Chance that PICKS random movies of `movies` include at least one of `tops`."""
-    return 1 - comb(movies - tops, PICKS) / comb(movies, PICKS)
+def random_hit_chance(movies: int, tops: int, picks: int = PICKS) -> float:
+    """Chance that `picks` random movies of `movies` include at least one of `tops`."""
+    return 1 - comb(movies - tops, picks) / comb(movies, picks)
 
 
 def bootstrap_interval(gaps: np.ndarray, rng: np.random.Generator) -> tuple[float, float]:
@@ -107,18 +126,23 @@ def evaluate_weeks(holdout: pd.DataFrame) -> pd.DataFrame:
     for date, week in holdout.groupby("chart_date", sort=True):
         if len(week) <= PICKS:
             continue
-        box_office_pick = highest(week, "predicted_box_office")
-        critic_pick = highest(week.drop(index=box_office_pick), "predicted_critic_score")
-        budgets = week["baseline_rank"].sort_values(ascending=False, kind="stable")
-        picks = {"model": [box_office_pick, critic_pick], "baseline": list(budgets.index[:PICKS])}
+        (box_office_pick,), box_office_how = pick(week, "predicted_box_office", 1)
+        (critic_pick,), critic_how = pick(week.drop(index=box_office_pick), "predicted_critic_score", 1)
+        baseline_picks, baseline_how = pick(week, "baseline_rank", PICKS)
+        (biggest_budget,), _ = pick(week, "baseline_rank", 1)
+        picks = {"model": [box_office_pick, critic_pick], "baseline": baseline_picks}
         names = week["movie_name"]
         row = {
             "chart_date": date.date(),
             "movies": len(week),
             "model_box_office_pick": names[box_office_pick],
             "model_critic_score_pick": names[critic_pick],
-            "baseline_picks": " | ".join(names[picks["baseline"]]),
-            "baseline_tie_at_cutoff": bool(budgets.iloc[PICKS - 1] == budgets.iloc[PICKS]),
+            "baseline_picks": " | ".join(names[baseline_picks]),
+            "model_box_office_decided_by": box_office_how,
+            "model_critic_score_decided_by": critic_how,
+            "baseline_decided_by": baseline_how,
+            "same_picks": set(picks["model"]) == set(baseline_picks),
+            "one_pick_same": box_office_pick == biggest_budget,
             "random_points": 0.0,
         }
         for goal, target in GOALS.items():
@@ -127,6 +151,10 @@ def evaluate_weeks(holdout: pd.DataFrame) -> pd.DataFrame:
             row["random_points"] += random_hit_chance(len(week), len(tops))
             for side in SIDES:
                 row[f"{side}_{goal}_hit"] = int(bool(tops & set(picks[side])))
+            if goal == "box_office":
+                row["one_pick_model_hit"] = int(box_office_pick in tops)
+                row["one_pick_budget_hit"] = int(biggest_budget in tops)
+                row["one_pick_random"] = random_hit_chance(len(week), len(tops), picks=1)
         for side in SIDES:
             row[f"{side}_points"] = sum(row[f"{side}_{goal}_hit"] for goal in GOALS)
         rows.append(row)
@@ -154,8 +182,7 @@ def report(weeks: pd.DataFrame, rng: np.random.Generator) -> None:
     heading("4. Model vs baseline")
     gaps = (weeks["model_points"] - weeks["baseline_points"]).to_numpy(dtype=float)
     wins, losses = int((gaps > 0).sum()), int((gaps < 0).sum())
-    same = weeks.apply(lambda r: {r["model_box_office_pick"], r["model_critic_score_pick"]}
-                       == set(r["baseline_picks"].split(" | ")), axis=1)
+    same = weeks["same_picks"]
     low, high = bootstrap_interval(gaps, rng)
     print(f"Week by week: model {wins} won, {n - wins - losses} tied ({int(same.sum())} with the same picks), "
           f"{losses} lost")
@@ -167,17 +194,32 @@ def report(weeks: pd.DataFrame, rng: np.random.Generator) -> None:
     else:
         print("  -> the interval includes 0: the holdout can't tell the two apart.")
 
+    heading("5. One pick, box office only")
+    print("The baseline's two picks are both big movies, so it gets two shots at the top grosser; the model aims")
+    print("one pick at it. Here each side books a single movie: the model's box office pick vs the biggest budget.")
+    model_hits, budget_hits = weeks["one_pick_model_hit"], weeks["one_pick_budget_hit"]
+    print(f"\n  {'':16} {'top grosser booked':>19}")
+    print(f"  {'model':16} {model_hits.mean():>19.0%}")
+    print(f"  {'biggest budget':16} {budget_hits.mean():>19.0%}")
+    print(f"  {'random':16} {weeks['one_pick_random'].mean():>19.0%}")
+    print(f"Same movie picked: {int(weeks['one_pick_same'].sum())} of {n} weeks. "
+          f"Only the model hit: {int((model_hits > budget_hits).sum())}; "
+          f"only the biggest budget hit: {int((model_hits < budget_hits).sum())}.")
+
 
 def main() -> int:
     if not DATASET_PATH.exists():
         sys.exit(f"{DATASET_PATH} not found. Run data/prep/make_final_dataset.py first.")
     models = load_models()
     df = load_dataset(DATASET_PATH)
+    if THEATERS not in df.columns:
+        sys.exit(f"{DATASET_PATH.name} has no {THEATERS} column. Re-run data/prep/make_final_dataset.py.")
     _, holdout, cutoff = holdout_split(df)
     holdout_X = add_derived(holdout)
 
     holdout["predicted_box_office"] = models["box_office"].predict(holdout_X)  # log scale; only the order matters
     holdout["predicted_critic_score"] = models["critic_score"].predict(holdout_X)
+    holdout["theaters_rank"] = pd.to_numeric(holdout[THEATERS], errors="coerce").fillna(-1)  # missing: last
     assumed = holdout["budget_missing"].astype(str).str.lower().eq("true")
     holdout["baseline_rank"] = holdout[BUDGET].astype(float)
     if not ASSUMED_BUDGETS_IN_BASELINE:  # push assumed budgets below the smallest known one
@@ -193,6 +235,8 @@ def main() -> int:
           + ("median-filled (assumed) budgets count as real ones."
              if ASSUMED_BUDGETS_IN_BASELINE else "median-filled (assumed) budgets rank below every known budget."))
     print(f"{assumed.mean():.0%} of holdout budgets are assumed (budget_missing).")
+    print(f"Ties (equal predictions or budgets): more {THEATERS} wins, then row order. "
+          f"{int(holdout[THEATERS].isna().sum())} holdout movie(s) have no theater count (ranked last).")
 
     weeks = evaluate_weeks(holdout)
     heading("2. Weeks")
@@ -203,8 +247,12 @@ def main() -> int:
         sys.exit("No week has enough releases to compare.")
     print(f"Releases per compared week: median {weeks['movies'].median():.0f}, "
           f"range {weeks['movies'].min()} to {weeks['movies'].max()}")
-    print(f"{int(weeks['baseline_tie_at_cutoff'].sum())} week(s) had a budget tie for the last baseline pick "
-          f"(broken by row order).")
+    print("\nWeeks where a pick was a tie (decided by theaters / still tied, so decided by row order):")
+    for label, column in (("model box office pick", "model_box_office_decided_by"),
+                          ("model critic score pick", "model_critic_score_decided_by"),
+                          ("baseline (last pick)", "baseline_decided_by")):
+        how = weeks[column]
+        print(f"  {label:24} {int((how == 'theaters').sum()):>4} / {int((how == 'row order').sum())}")
 
     report(weeks, np.random.default_rng(RANDOM_STATE))
 
