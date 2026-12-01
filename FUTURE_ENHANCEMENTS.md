@@ -25,4 +25,4 @@ Track-record features must only use movies released *before* the one being predi
 
 ## Gen 2 models
 - Random forest and gradient boosting (e.g. `HistGradientBoostingRegressor`, which handles categories natively) in place of the single decision tree.
-- Baselines (planned for a later part of the project) to compare the models against.
+- Re-run `modeling/evaluate.py` (week-by-week picks vs the biggest-budget baseline) for each new model.
