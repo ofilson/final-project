@@ -38,6 +38,8 @@ Columns not used as inputs (see FEATURE_COLUMNS for the ones that are):
     Leakage      imdb_rating, metascore, rotten_tomatoes and
                  critical_score_count: only known after release (and the
                  count follows how big the movie was).
+    Theaters     opening_theaters: announced only days before release, later
+                 than a theater books. evaluate.py uses it as a tie-breaker.
     Identifiers  movie_key, movie_name, tmdb_original_title, imdb_id, tmdb_id.
     Provenance   the *_source columns: where a value came from, not the movie.
                  budget_missing already covers budget_source = "median".

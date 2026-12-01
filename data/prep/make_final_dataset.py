@@ -49,8 +49,7 @@ What changes (columns not listed are kept as they are, in the same order):
                  languages, else DEFAULT_LANGUAGE.
     Sources      blank genres_source, languages_source, companies_source and
                  countries_source become "none" (no source had a value).
-    Dropped      opening_theaters, max_theaters, avg_theater_run: theater counts
-                 are only known after release, so they aren't model inputs.
+    Dropped      max_theaters, avg_theater_run: only known after release.
                  budget_multiplier: box office / budget, an outcome, and
                  meaningless where the budget is a median.
                  still_in_release and tmdb_suspect_match: always False once
@@ -60,6 +59,9 @@ What changes (columns not listed are kept as they are, in the same order):
                  still in movie_data_cleaned.csv.
     Kept         inflation_adjusted_opening_weekend and legs are outcomes (known
                  only after release), kept as prediction targets, not inputs.
+                 opening_theaters: announced only days before release, so it
+                 isn't a model input; modeling/evaluate.py uses it to break
+                 ties between equally ranked movies.
     Kept blank   tmdb_id and tmdb_original_title (11 or so movies never found
                  on TMDB; ids aren't model inputs).
     Kept as []   list columns (franchise, the settings, the tmdb_ crew lists,
@@ -104,7 +106,7 @@ UNKNOWN = "Unknown"
 CRITIC_SCORES = ["imdb_rating", "metascore", "rotten_tomatoes"]  # all out of 100 after initial_cleaning.py
 UNKNOWN_COLUMNS = ["subgenre", "source", "production_method", "creative_type"]
 NONE_SOURCE_COLUMNS = ["genres_source", "languages_source", "companies_source", "countries_source"]
-DROPPED_COLUMNS = ["opening_theaters", "max_theaters", "avg_theater_run", "budget_multiplier", "still_in_release",
+DROPPED_COLUMNS = ["max_theaters", "avg_theater_run", "budget_multiplier", "still_in_release",
                    "awards_score", "tmdb_suspect_match"]
 
 # TMDB genre -> The Numbers' genre. TV Movie has no match and is skipped.
