@@ -1,26 +1,28 @@
-data/ex_export.csv
-.devcontainer/devcontainer-lock.json
-data/web-scrapers/cache/
-data/web-scrapers/box_office.csv
+# Secrets
 .env
+
+# Python
+__pycache__/
+
+# Editors and tools
+.devcontainer/devcontainer-lock.json
+.~lock.*#
+
+# Data made by the scripts (the sample copies in data/sample_data/ are committed)
 data/box_office.csv
-data/movie_data.csv
-data/movie_data_cleaned.csv
-data/final_dataset.csv
-data/match_review.csv
-data/match_review_log.csv
-data/backups/
-data/sample_data/backups/
-data/not-found.csv
 data/ratings.csv
+data/movie_data.csv
 data/skipped.csv
+data/not-found.csv
 data/info.csv
 data/tmdb_not_found.csv
-data/.~lock.movie_data_cleaned.csv#
-data/import/__pycache__/get_movie_info.cpython-312.pyc
-data/import/__pycache__/get_ratings.cpython-312.pyc
-data/prep/__pycache__/initial_cleaning.cpython-312.pyc
-data/prep/__pycache__/language_codes.cpython-312.pyc
-data/prep/__pycache__/
-modeling/__pycache__/
+data/match_review.csv
+data/match_review_log.csv
+data/movie_data_cleaned.csv
+data/final_dataset.csv
+data/backups/
+data/sample_data/backups/
+data/import/cache/
+
+# Model outputs
 modeling/output/

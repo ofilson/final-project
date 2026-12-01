@@ -1,16 +1,14 @@
-# Data science
-numpy
-pandas
-scikit-learn
-matplotlib
-pyarrow          # parquet support, faster CSV/IO in pandas
-openpyxl         # read/write Excel files
+# Pinned for Python 3.12 (see Dockerfile). After changing a version, run
+# `docker compose build` and rerun the sample pipeline (README.md) to check it.
 
-# API and CSV work
-requests
-httpx
-python-dotenv    # load API keys from a .env file
+# Data and modeling
+numpy==1.26.4
+pandas==2.2.3
+scikit-learn==1.5.2  # 1.4+ for HistGradientBoostingRegressor(categorical_features="from_dtype")
+joblib==1.4.2        # saving fitted models
 
-# Web scraping (safe to delete if you don't need it)
-beautifulsoup4
-lxml
+# APIs and scraping
+requests==2.32.3
+python-dotenv==1.0.1  # loads API keys from .env
+beautifulsoup4==4.12.3
+lxml==5.3.0

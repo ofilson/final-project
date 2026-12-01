@@ -10,8 +10,13 @@ cleared once the weekend is finished. Rows are saved after every weekend, and
 weekends already in the CSV are skipped, so the script can be stopped and
 rerun.
 
-Usage:
-    python data/web-scrapers/get_box_office.py
+Files:
+    OUTPUT_PATH  data/box_office.csv (read by get_ratings.py), or
+                 data/sample_data/sample_box_office.csv when IS_SAMPLE_RUN is True.
+    CACHE_DIR    data/import/cache/, pages of the weekend being scraped.
+
+Usage (from the repo root), after adjusting the settings below:
+    python data/import/get_box_office.py
 """
 
 import csv
@@ -33,20 +38,24 @@ SITE_URL = "https://www.the-numbers.com"
 
 DATA_DIR = Path(__file__).resolve().parent.parent
 
-# True: write the sample file (data/sample_data/sample_box_office.csv) instead of the real box_office.csv.
-IS_SAMPLE_RUN = False
 
+def data_file(name: str) -> Path:
+    """data/<name>, or data/sample_data/sample_<name> when IS_SAMPLE_RUN is True."""
+    return DATA_DIR / "sample_data" / f"sample_{name}" if IS_SAMPLE_RUN else DATA_DIR / name
+
+
+# --- Settings: edit these before a run ---------------------------------------
+IS_SAMPLE_RUN = False  # True: write the sample file (data/sample_data/sample_<name>) instead of the real one
+OUTPUT_PATH = data_file("box_office.csv")
 # The scrape starts at START_URL and follows each chart's "previous weekend" link.
 START_URL = SITE_URL + "/box-office-chart/weekend/2026/11/06"
 # It stops when it reaches this year, so charts in STOP_YEAR are NOT scraped.
 # Use 2025 to test on 2026 only.
 STOP_YEAR = 1999
+# ------------------------------------------------------------------------------
 
 MAX_CONSECUTIVE_FAILURES = 5  # stop instead of hammering the site if it keeps failing
-OUTPUT_PATH = (
-    DATA_DIR / "sample_data" / "sample_box_office.csv" if IS_SAMPLE_RUN else Path(__file__).parent / "box_office.csv"
-)
-CACHE_DIR = Path(__file__).parent / "cache"  # cleared after every weekend
+CACHE_DIR = Path(__file__).resolve().parent / "cache"  # cleared after every weekend
 HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; final-project-scraper/0.1)"}
 REQUEST_DELAY_SECONDS = 1.0  # pause between requests to be polite to the server
 TIMEOUT_SECONDS = 10

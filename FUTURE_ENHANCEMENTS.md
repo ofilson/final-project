@@ -1,31 +1,58 @@
 # Future Enhancements
 
-## Data
-- **Distributor:** add it to `data/import/get_box_office.py`. The Numbers' weekend chart already lists it, and it should be one of the strongest box office predictors.
+Planned for mk2 unless marked otherwise.
 
-- **Budget fill:** `make_final_dataset.py` fills a missing budget with the year + genre median, and TMDB's Animation and Family map to Adventure, whose median is a blockbuster budget. Small anime imports and kids' films end up "big budget" (in the sample, three Adventure films with no budget, including a Slime anime and Charlie the Wonderdog, get $110M). Fill from a closer group instead, e.g. year + genre + original language, or only from other films that are also missing a budget. Some known budgets also look wrong in the holdout picks (Eephus above Mickey 17, YOLO above Kung Fu Panda 4, The Oath above The Boy and the Heron): check for bad TMDB matches or budgets in a foreign currency.
+## Data
+- **Distributor and release type:** add them to `data/import/get_box_office.py`. The Numbers' weekend chart lists the distributor, and the movie page's "Domestic Releases" line may also give the release type (Wide, Limited, IMAX, ...); check the page. Distributor should be one of the strongest box office predictors, and release type is known months before release, unlike `opening_theaters`. Both need a re-scrape, since the page cache is cleared after each weekend.
+
+- **Budget fill:** `make_final_dataset.py` fills a missing budget with the year + genre median, and TMDB's Animation and Family map to Adventure, whose median is a blockbuster budget. Small anime imports and kids' films end up "big budget" (in the sample, three Adventure films with no budget, including a Slime anime and Charlie the Wonderdog, get $110M). Options: fill from a closer group (e.g. year + genre + original language, or only other films that are also missing a budget), or for gen 2 leave it blank: `HistGradientBoostingRegressor` handles missing values itself, and `budget_missing` still marks them.
+
+- **Accurate budgets:** some known budgets look wrong in the holdout picks (Eephus above Mickey 17, YOLO above Kung Fu Panda 4, The Oath above The Boy and the Heron). Check for bad TMDB matches and budgets in a foreign currency (TMDB's are often in the local currency). A second source to compare against, such as Wikidata's cost property (P2130, which records the currency), would let disagreements of 2x or more be flagged for review.
+
+- **More critic scores:** OMDb is the only source of Metascore and Rotten Tomatoes scores, and many movies have neither (`critical_score_count` = 1, IMDb only). Look for another source of those two scores (for example Wikidata, or the sites themselves if their terms allow it), so more movies have a real critic score. This matters most for the critic score target below.
+
+- **Movie category:** label each movie as a new release, a re-release (anniversary or return to theaters), a concert or performance film, or an event screening (fan events, anime TV compilations, one-night showings). Today these are mixed together: re-releases carry a classic film's IMDb rating, and concert films get high scores from a small fan audience. Possible signals:
+  - Re-release: the year in `movie_key` well before `chart_date` (e.g. `...(1977)` on a 2026 chart). Check whether The Numbers' inflation-adjusted box office for these is the re-release run or the film's lifetime total; if it is the lifetime total, it isn't a usable target for them.
+  - Concert or performance: The Numbers' genre (Concert/Performance), TMDB genres Music with Documentary.
+  - Event screening: distributor (e.g. Fathom Events, Trafalgar Releasing), very short runs, few theaters.
+
+  Use it as a model input and to decide which movies count for each target (e.g. leave re-releases out of the critic score target).
 
 ## Gen 2 features
-- **Star power:** average earlier box office of each movie's cast, directors and writers, using TMDB person ids. Could do this for awards/critic score in addition to box office or combine into one. 
-- **Studio track record:** the same for production companies.
-- **Franchise track record:** how earlier movies in the franchise did.
+- **Track records:** average earlier box office (and critic score) of each movie's cast, directors and writers (TMDB person ids), production companies, and franchise. Franchise is likely the strongest of these. All of it comes from data already collected.
+  - Only count movies released at least 12 weeks before the one being predicted (`STILL_IN_RELEASE_WEEKS`), since a movie released 3 weeks earlier doesn't have its final box office yet. Using later movies leaks the answer.
+  - Add a count of earlier movies next to each average, and leave the average blank when there are none. The data starts in 2000, so early movies have little history.
+  - Compute them on the whole dataset in date order, before the holdout split.
+- **Competition:** other releases the same weekend: how many, the largest competing budget, whether a franchise film opens too. Wide releases are dated months ahead (dates can still move), while small limited releases are often set only weeks ahead, so features built on the big releases are the safer ones.
 - **Production detail allowlist:** `production_detail` is dropped in gen 1 because many labels are only known after release ("Famously Bad"). A hand-picked list of labels known before release (Remake, Reboot, Legacy Sequel, Live Action Remake, Found Footage, Anime, ...) could bring the useful part back.
-- **Keywords:** a few hand-picked `tmdb_keywords` flags. They are user-tagged and many appear after release, so pick with care. Unlikely to do anything with these, but feel free to take a look.
 - **Holiday window flag:** release near Thanksgiving, Christmas, July 4th, etc. (gen 1 only has the month).
-
-Track-record features must only use movies released *before* the one being predicted, or they leak the answer.
 
 ## Training data
 - **COVID years:** drop 2020–2021 from training, or add a flag for them. Those years have 88 and 132 movies (about 250 in a normal year), and their box office reflects theater closures, not the films.
 - **Weight recent years more:** give newer movies more weight in training (`sample_weight`), since the recent market (smaller films, shorter theatrical windows) differs from the 2000s.
-- **Critic score by year:** the gen 1 critic score tree predicts 5 points too low on the holdout (median `critical_score` 49.2 in training, 56.7 in the holdout). Print the median score per year, split by source (IMDb, Metascore, Rotten Tomatoes), to see why.
-- **Critic score source:** many weekly top `critical_score` movies are concert films, fan-driven releases and anime with only an IMDb rating (`critical_score_count` = 1), so a high percentile from a small fan audience counts as critical acclaim. The critic score model partly learns "pick the concert film". Options: require a Metascore or Rotten Tomatoes score for the target, or weight the sources by `critical_score_count`.
-- **IMDb rating drift:** early IMDb voters are mostly fans, so ratings of recent films may start high and fall over the following years. If the per-year check shows this, options are to leave out IMDb for recent films, adjust ratings by film age, or re-pull ratings later.
+- **Critic score target:** the gen 1 critic score tree predicts 5 points too low on the holdout (median `critical_score` 49.2 in training, 56.7 in the holdout). Likely causes, to check together:
+  - Drift by year: print the median score per year, split by source (IMDb, Metascore, Rotten Tomatoes). Early IMDb voters are mostly fans, so recent films may start high and fall over the following years.
+  - Source: many weekly top `critical_score` movies are concert films, fan-driven releases and anime with only an IMDb rating, so the model partly learns "pick the concert film". The movie category above helps here.
 
-## More targets
+  Options: rank each score among movies from the same release year instead of across all years; require a Metascore or Rotten Tomatoes score for the target; weight the sources by `critical_score_count`; leave out IMDb for recent films or adjust it by film age.
+
+## Holdout
+- **Score the holdout once, at the end of mk2.** Choose features and settings on cross-validation scores only. If the holdout is checked after every change, the changes that happen to suit those 10% of movies get kept, and its score stops being a fair estimate.
+- **Fresh test set:** movies released after the current data ends (November 2026), scraped once their runs finish (12+ weeks), were never seen during development. Scoring on them is the cleanest final check.
+
+## More targets (later)
 - **Opening weekend model:** `inflation_adjusted_opening_weekend`, a separate script like `box_office_tree.py`. It is skewed the same way, so predict its log.
 - **Legs model:** `legs` (domestic total / opening weekend, about 1 to 11), a separate script. Not heavily skewed, so it can be modeled directly.
 
+How they help the comparison: total box office mixes two things a booker decides separately, how big a film opens (how many screens to give it on day one) and how long it holds (whether to keep it in week 2, 3, 4). A front-loaded franchise film and a slow word-of-mouth hit can end with the same total. Separate models would show which part the box office model gets wrong, e.g. whether its misses are films that won on legs, which pre-release data can't easily see. `evaluate.py` could also score a "top opening weekend" goal, which is closer to what a booker sees first.
+
 ## Gen 2 models
-- Random forest and gradient boosting (e.g. `HistGradientBoostingRegressor`, which handles categories natively) in place of the single decision tree.
+- Random forest and gradient boosting (e.g. `HistGradientBoostingRegressor`, which handles categories and missing values natively) in place of the single decision tree.
 - Re-run `modeling/evaluate.py` (week-by-week picks vs the biggest-budget baseline) for each new model.
+- Keep a results table: the cross-validation score and `evaluate.py` points after each feature group or model is added, to show what each change contributed.
+
+## Code
+- **Deduplicate the import scripts:** `get_ratings.py`, `get_movie_info.py`, `fix_matches.py` and `get_box_office.py` each have their own copies of `read_csv`, `write_csv`, `data_file`, `movie_year` and `extract_imdb_id`. Move them into one shared module.
+
+## Not planned for mk2
+- **Pre-release interest:** Wikipedia page views in the weeks before release (Wikimedia pageviews API, from July 2015 on; articles found from IMDb ids through Wikidata). A measure of interest before release rather than a description of the film.
