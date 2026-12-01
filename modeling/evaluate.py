@@ -17,8 +17,9 @@ How it works:
                critic score (critic_score_tree.joblib).
     Baseline   the 2 movies with the largest inflation_adjusted_production_budget.
                Budgets filled with a year + genre median (budget_missing)
-               count as real ones unless ASSUMED_BUDGETS_IN_BASELINE is False,
-               which ranks them below every known budget.
+               rank below every known budget, as a booker would treat a film
+               with no reported budget as small. Set
+               ASSUMED_BUDGETS_IN_BASELINE to True to count them as real ones.
     Ties       when movies have equal predictions (a decision tree gives every
                movie in a leaf the same value) or equal budgets (assumed
                budgets often match), the one with more opening_theaters is
@@ -72,7 +73,7 @@ from features import TARGETS, add_derived, dataset_path, heading, holdout_split,
 IS_SAMPLE_RUN = False  # True: use data/sample_data/sample_final_dataset.csv instead of data/final_dataset.csv
 DATASET_PATH = dataset_path(IS_SAMPLE_RUN)
 OUTPUT_DIR = Path(__file__).resolve().parent / "output"
-ASSUMED_BUDGETS_IN_BASELINE = True  # False: median-filled budgets rank below every known budget
+ASSUMED_BUDGETS_IN_BASELINE = False  # True: median-filled budgets count as real ones; False: they rank last
 BOOTSTRAP_SAMPLES = 10_000
 RANDOM_STATE = 42
 # ------------------------------------------------------------------------------
