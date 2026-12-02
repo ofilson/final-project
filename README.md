@@ -57,6 +57,13 @@ Notes on the steps:
 
 Every script prints a report of what it did. The details of each step are in its docstring.
 
+## Holdout rule
+
+The most recent 10% of movies are the holdout. It is scored once, at the end of each model
+generation. While building, choose features and settings on the cross-validation scores the
+modeling scripts print, not on holdout scores or `evaluate.py` results. The full rule is in
+[.kiro/steering/holdout.md](.kiro/steering/holdout.md).
+
 ## Further work
 
 See [FUTURE_ENHANCEMENTS.md](FUTURE_ENHANCEMENTS.md).

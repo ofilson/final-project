@@ -12,18 +12,28 @@ Planned for mk2 unless marked otherwise.
 - **More critic scores:** OMDb is the only source of Metascore and Rotten Tomatoes scores, and many movies have neither (`critical_score_count` = 1, IMDb only). Look for another source of those two scores (for example Wikidata, or the sites themselves if their terms allow it), so more movies have a real critic score. This matters most for the critic score target below.
 
 - **Movie category:** label each movie as a new release, a re-release (anniversary or return to theaters), a concert or performance film, or an event screening (fan events, anime TV compilations, one-night showings). Today these are mixed together: re-releases carry a classic film's IMDb rating, and concert films get high scores from a small fan audience. Possible signals:
-  - Re-release: the year in `movie_key` well before `chart_date` (e.g. `...(1977)` on a 2026 chart). Check whether The Numbers' inflation-adjusted box office for these is the re-release run or the film's lifetime total; if it is the lifetime total, it isn't a usable target for them.
+  - Re-release: the year in `movie_key` well before `chart_date` (e.g. `...(1977)` on a 2026 chart). The Numbers' inflation-adjusted box office for these is likely the film's lifetime total, not the re-release run; see the box office target below.
   - Concert or performance: The Numbers' genre (Concert/Performance), TMDB genres Music with Documentary.
   - Event screening: distributor (e.g. Fathom Events, Trafalgar Releasing), very short runs, few theaters.
 
-  Use it as a model input and to decide which movies count for each target (e.g. leave re-releases out of the critic score target).
+  Use it as a model input and to decide which movies count for each target (e.g. leave re-releases out of the critic score target). Re-releases and events stay in the data: they are real booking options for a theater.
+
+- **Box office target: first 3 weekends from the weekend charts.** The movie page's total doesn't fit re-releases (lifetime total) and is also not what a booker needs (a film's whole run, including weeks after a theater has moved on). Instead, have `get_box_office.py` save every row of every weekend chart (not only the "(new)" ones) to a second file: movie, chart date, weekend gross, theaters. The chart pages are already fetched for the walk, so this costs no extra requests. Then the target is the sum of a movie's weekend grosses on its first 3 charts from `chart_date`, inflation-adjusted with the yearly factor from `initial_cleaning.py`.
+  - Re-releases: counts only this run, since it starts from the re-release's `chart_date`.
+  - Events: a one-weekend event counts its one weekend, which is all a theater could earn from it.
+  - Limited releases that expand later: score low, which is right for a booker, who can't get a platform release in its first weeks anyway.
+  - Weekend grosses leave out weekdays, which is fine for ranking movies against each other. Week 2 and 3 theater counts are outcomes, so they are only for building the target, never inputs.
+
+  Check against the current target on movies where both should agree (new wide releases): the two should rank them almost the same. `opening_weekend` alone was considered, but it misses holds (a film that opens second and then leads for weeks), and it has the same limited-release problem with no way out of it.
 
 ## Gen 2 features
 - **Track records:** average earlier box office (and critic score) of each movie's cast, directors and writers (TMDB person ids), production companies, and franchise. Franchise is likely the strongest of these. All of it comes from data already collected.
   - Only count movies released at least 12 weeks before the one being predicted (`STILL_IN_RELEASE_WEEKS`), since a movie released 3 weeks earlier doesn't have its final box office yet. Using later movies leaks the answer.
   - Add a count of earlier movies next to each average, and leave the average blank when there are none. The data starts in 2000, so early movies have little history.
   - Compute them on the whole dataset in date order, before the holdout split.
-- **Competition:** other releases the same weekend: how many, the largest competing budget, whether a franchise film opens too. Wide releases are dated months ahead (dates can still move), while small limited releases are often set only weeks ahead, so features built on the big releases are the safer ones.
+- **Competition:** the number of other wide releases in a 3-week window (the previous, current and next weekend). Wide releases are dated months ahead (dates can still move), while small limited releases are often set only weeks ahead, so count only wide ones.
+  - "Wide" needs a definition known before release: the release type from the re-scrape (Data above) if it has one, else The Numbers' usual cutoff of 600+ opening theaters. `opening_theaters` itself is announced late, but whether a film goes wide is known long before.
+  - A count shared by every movie in a week can't change which of them ranks first, so on its own it helps the box office estimate (RMSE) more than `evaluate.py`'s weekly picks. For the picks, add movie-relative versions: this movie's budget rank among the wide releases in the window, and the number of competitors aimed at the same audience (same genre, or G/PG films for family films).
 - **Production detail allowlist:** `production_detail` is dropped in gen 1 because many labels are only known after release ("Famously Bad"). A hand-picked list of labels known before release (Remake, Reboot, Legacy Sequel, Live Action Remake, Found Footage, Anime, ...) could bring the useful part back.
 - **Holiday window flag:** release near Thanksgiving, Christmas, July 4th, etc. (gen 1 only has the month).
 
@@ -37,7 +47,7 @@ Planned for mk2 unless marked otherwise.
   Options: rank each score among movies from the same release year instead of across all years; require a Metascore or Rotten Tomatoes score for the target; weight the sources by `critical_score_count`; leave out IMDb for recent films or adjust it by film age.
 
 ## Holdout
-- **Score the holdout once, at the end of mk2.** Choose features and settings on cross-validation scores only. If the holdout is checked after every change, the changes that happen to suit those 10% of movies get kept, and its score stops being a fair estimate.
+- **Score the holdout once, at the end of mk2.** Choose features and settings on cross-validation scores only. If the holdout is checked after every change, the changes that happen to suit those 10% of movies get kept, and its score stops being a fair estimate. The working rule is in `.kiro/steering/holdout.md`.
 - **Fresh test set:** movies released after the current data ends (November 2026), scraped once their runs finish (12+ weeks), were never seen during development. Scoring on them is the cleanest final check.
 
 ## More targets (later)

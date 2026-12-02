@@ -10,7 +10,9 @@ Steps:
                        sort by chart_date (oldest first).
     holdout_split      the most recent HOLDOUT_SHARE of movies, split on a
                        weekend boundary, so no weekend is in both parts. The
-                       holdout is only scored once, after tuning.
+                       holdout is only scored once, after tuning. Choose
+                       features, targets and settings on cross-validation
+                       scores only (see .kiro/steering/holdout.md).
     add_derived        stateless columns built from one movie's own values
                        (release year and month, franchise flag, counts, ...).
     make_preprocessor  the encoders that learn from the training data
@@ -176,7 +178,11 @@ def holdout_split(df: pd.DataFrame, share: float = HOLDOUT_SHARE,
                   report: bool = False) -> tuple[pd.DataFrame, pd.DataFrame, pd.Timestamp]:
     """(training movies, holdout movies, first holdout chart_date). The holdout is
     every weekend from the one where the most recent `share` of movies starts,
-    so it can be a little larger than `share`. df must be sorted by chart_date."""
+    so it can be a little larger than `share`. df must be sorted by chart_date.
+
+    Keep `share` fixed between runs, and don't use holdout scores to choose
+    features or settings: compare changes on cross-validation (TimeSeriesSplit
+    in the modeling scripts) and score the holdout once at the end."""
     cutoff = df["chart_date"].iloc[int(len(df) * (1 - share))]
     is_holdout = df["chart_date"] >= cutoff
     train, holdout = df[~is_holdout].reset_index(drop=True), df[is_holdout].reset_index(drop=True)
