@@ -6,13 +6,22 @@ data/prep/find_nulls.py counts what is still empty; set its CLEANED_PATH to
 FINAL_PATH to check this script's output.
 
 Rows dropped (before anything is filled, so medians only use the movies kept):
-    still_in_release   its box office may still grow, so it isn't final.
     no critic score    none of imdb_rating, metascore and rotten_tomatoes.
     suspect match      tmdb_suspect_match is True: its tmdb_ columns may
                        describe another movie. Review them with
                        data/import/fix_matches.py to keep the movie.
     no opening weekend inflation_adjusted_opening_weekend is blank: it is the
                        box office model's target.
+
+Movies still in release (opened fewer than 12 weeks before they were scraped)
+are kept, with still_in_release = True. Their opening weekend, the box office
+target, is final; their total box office, legs and critic scores may still
+change. They are the most recent movies, so they fall in the holdout (after
+HOLDOUT_START in modeling/features.py), never in training. They aren't used as
+a reference for anything else here: the critic score percentiles and the
+budget and runtime medians come from the movies that are out of release, and
+these movies are placed against them. So adding them changes no other movie's
+values.
 
 What changes (columns not listed are kept as they are, in the same order):
     Critics      critical_score (after rotten_tomatoes): the average of the
@@ -54,8 +63,7 @@ What changes (columns not listed are kept as they are, in the same order):
     Dropped      max_theaters, avg_theater_run: only known after release.
                  budget_multiplier: box office / budget, an outcome, and
                  meaningless where the budget is a median.
-                 still_in_release and tmdb_suspect_match: always False once
-                 those rows are dropped.
+                 tmdb_suspect_match: always False once those rows are dropped.
                  awards_score: incomplete for recent movies (awards season
                  comes later) and it mostly follows the critic scores. It is
                  still in movie_data_cleaned.csv.
@@ -70,7 +78,7 @@ What changes (columns not listed are kept as they are, in the same order):
                  ...). An empty list already means "none".
 
 Medians:
-    Taken over the movies that have a value. A group (year + genre, or genre)
+    Taken over the movies that have a value and are out of release. A group (year + genre, or genre)
     is used only when it has at least MIN_GROUP_SIZE such movies; otherwise the
     next, wider one is: year + genre, then genre, then all movies. Year comes
     from chart_date; genre is the filled genre above.
@@ -83,6 +91,7 @@ import json
 import sys
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -108,7 +117,7 @@ UNKNOWN = "Unknown"
 CRITIC_SCORES = ["imdb_rating", "metascore", "rotten_tomatoes"]  # all out of 100 after initial_cleaning.py
 UNKNOWN_COLUMNS = ["subgenre", "source", "production_method", "creative_type"]
 NONE_SOURCE_COLUMNS = ["genres_source", "languages_source", "companies_source", "countries_source"]
-DROPPED_COLUMNS = ["max_theaters", "avg_theater_run", "budget_multiplier", "still_in_release",
+DROPPED_COLUMNS = ["max_theaters", "avg_theater_run", "budget_multiplier",
                    "awards_score", "tmdb_suspect_match"]
 
 # TMDB genre -> The Numbers' genre. TV Movie has no match and is skipped.
@@ -191,27 +200,40 @@ def filled_genre(df: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
     return genre.astype("string"), source
 
 
-def critical_score(df: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
+def critical_score(df: pd.DataFrame, reference: pd.Series) -> tuple[pd.Series, pd.Series]:
     """(average percentile rank of the critic scores a movie has, how many it has).
     Each score is ranked among the movies that have that score; blanks stay blank."""
     scores = df[CRITIC_SCORES].apply(pd.to_numeric, errors="coerce")
-    ranks = scores.apply(percentile_rank)
+    ranks = scores.apply(lambda column: percentile_rank(column, reference))
     return ranks.mean(axis=1).round(1), scores.notna().sum(axis=1).astype("Int64")
 
 
-def percentile_rank(values: pd.Series) -> pd.Series:
-    """0-100: the share of the other values that are lower, ties counting half.
-    The lowest score is 0 and the highest 100; blanks stay blank."""
-    count = values.notna().sum()
+def percentile_rank(values: pd.Series, reference: pd.Series) -> pd.Series:
+    """0-100: the share of the other reference values that are lower, ties
+    counting half. The lowest reference score is 0 and the highest 100; blanks
+    stay blank. Rows outside reference (movies still in release) are placed
+    among the reference values as if added to them, and don't move their ranks."""
+    ranked = values.where(reference)
+    count = int(ranked.notna().sum())
     if count < 2:
         return values.where(values.isna(), 50.0)
-    return (values.rank(method="average") - 1) / (count - 1) * 100
+    result = (ranked.rank(method="average") - 1) / (count - 1) * 100
+    others = ~reference & values.notna()
+    if others.any():
+        known = np.sort(ranked.dropna().to_numpy())
+        new = values[others].to_numpy(dtype=float)
+        below = np.searchsorted(known, new, side="left")
+        equal = np.searchsorted(known, new, side="right") - below
+        result[others] = np.clip((below + equal / 2) / count * 100, 0, 100)
+    return result
 
 
-def group_median(values: pd.Series, groupings: list[list[pd.Series]]) -> pd.Series:
-    """For each row, the median of values in its group, trying each grouping in
-    turn (narrowest first) and falling back to the median of all values. A group
-    counts only when it has at least MIN_GROUP_SIZE values."""
+def group_median(values: pd.Series, groupings: list[list[pd.Series]], reference: pd.Series) -> pd.Series:
+    """For each row, the median of the reference rows' values in its group, trying
+    each grouping in turn (narrowest first) and falling back to the median of all
+    reference values. A group counts only when it has at least MIN_GROUP_SIZE
+    reference values."""
+    values = values.where(reference)
     result = pd.Series(float("nan"), index=values.index)
     for keys in groupings:
         grouped = values.groupby(keys, dropna=False)
@@ -227,22 +249,26 @@ def group_median(values: pd.Series, groupings: list[list[pd.Series]]) -> pd.Seri
 def kept_rows(df: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int]]:
     """Return (the movies kept, how many were dropped for each reason). A movie
     dropped for more than one reason is counted under the first."""
-    in_release = df["still_in_release"].str.strip().str.lower() == "true"
     no_score = df[CRITIC_SCORES].apply(pd.to_numeric, errors="coerce").isna().all(axis=1)
     suspect = df["tmdb_suspect_match"].fillna("").str.strip().str.lower() == "true"
     no_opening = pd.to_numeric(df["inflation_adjusted_opening_weekend"], errors="coerce").isna()
     dropped = {
-        "still_in_release": int(in_release.sum()),
-        "no critic score": int((no_score & ~in_release).sum()),
-        "suspect match": int((suspect & ~no_score & ~in_release).sum()),
-        "no opening weekend": int((no_opening & ~suspect & ~no_score & ~in_release).sum()),
+        "no critic score": int(no_score.sum()),
+        "suspect match": int((suspect & ~no_score).sum()),
+        "no opening weekend": int((no_opening & ~suspect & ~no_score).sum()),
     }
-    return df[~in_release & ~no_score & ~suspect & ~no_opening], dropped
+    return df[~no_score & ~suspect & ~no_opening], dropped
+
+
+def in_release(df: pd.DataFrame) -> pd.Series:
+    """True for movies still in release (blank counts as False, as before)."""
+    return df["still_in_release"].fillna("").str.strip().str.lower() == "true"
 
 
 def fill(df: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int]]:
     """Return (filled data, how many cells each step filled)."""
     filled: dict[str, int] = {}
+    settled = ~in_release(df)  # the reference for medians and critic score ranks
 
     genre, genre_source = filled_genre(df)
     filled["genre from TMDB"] = int((genre_source == "tmdb").sum())
@@ -251,13 +277,13 @@ def fill(df: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int]]:
 
     budget = pd.to_numeric(df["inflation_adjusted_production_budget"], errors="coerce")
     budget_missing = budget.isna()
-    budget = budget.fillna(group_median(budget, [[year, genre], [genre]])).round().astype("Int64")
+    budget = budget.fillna(group_median(budget, [[year, genre], [genre]], settled)).round().astype("Int64")
     budget_source = df["budget_source"].mask(budget_missing, "median")
     filled["budget (median)"] = int(budget_missing.sum())
 
     runtime = pd.to_numeric(df["running_time"], errors="coerce")
     runtime_missing = runtime.isna()
-    runtime = runtime.fillna(group_median(runtime, [[genre]])).round().astype("Int64")
+    runtime = runtime.fillna(group_median(runtime, [[genre]], settled)).round().astype("Int64")
     runtime_source = df["runtime_source"].mask(runtime_missing, "median")
     filled["running_time (median)"] = int(runtime_missing.sum())
 
@@ -265,7 +291,7 @@ def fill(df: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int]]:
     language = df["tmdb_original_language"].fillna(first_language).fillna(DEFAULT_LANGUAGE)
     filled["tmdb_original_language"] = int(df["tmdb_original_language"].isna().sum())
 
-    score, score_count = critical_score(df)
+    score, score_count = critical_score(df, settled)
 
     # Each input column -> the column(s) that replace it, in the same position.
     replacements: dict[str, dict[str, pd.Series]] = {
@@ -278,6 +304,7 @@ def fill(df: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int]]:
         "runtime_source": {"runtime_source": runtime_source},
         "genre": {"genre": genre, "genre_source": genre_source},
         "tmdb_original_language": {"tmdb_original_language": language},
+        "still_in_release": {"still_in_release": ~settled},
         "rotten_tomatoes": {
             "rotten_tomatoes": df["rotten_tomatoes"],
             "critical_score": score,
@@ -302,6 +329,11 @@ def fill(df: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int]]:
 def print_summary(raw: pd.DataFrame, result: pd.DataFrame, dropped: dict[str, int], filled: dict[str, int]) -> None:
     print(f"{len(raw):,} rows in, {len(result):,} out; {len(raw.columns)} columns in, {len(result.columns)} out")
     print("Rows dropped:", ", ".join(f"{reason} {count:,}" for reason, count in dropped.items()))
+    kept = result["still_in_release"]
+    if kept.any():
+        dates = pd.to_datetime(result.loc[kept, "chart_date"])
+        print(f"Still in release (kept, flagged; opening weekend final, critic scores may change): {int(kept.sum()):,}, "
+              f"released {dates.min():%Y-%m-%d} to {dates.max():%Y-%m-%d}")
     print(f"Dropped: {', '.join(c for c in raw.columns if c not in result.columns)}")
     print(f"Added:   {', '.join(c for c in result.columns if c not in raw.columns)}")
 

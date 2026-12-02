@@ -166,6 +166,10 @@ def load_dataset(path: Path, report: bool = False) -> pd.DataFrame:
         unreadable[name] = int((df[name].notna() & df[name].map(lambda cell: not str(cell).startswith("["))).sum())
         df[name] = df[name].map(json_items)
     df["chart_date"] = pd.to_datetime(df["chart_date"])
+    # Movies still in release: opening weekend final, critic scores may still change.
+    # Older final_dataset.csv files dropped them and have no column.
+    in_release = df["still_in_release"] if "still_in_release" in df.columns else pd.Series(False, index=df.index)
+    df["still_in_release"] = in_release.astype(str).str.lower().eq("true")
     df = df.sort_values("chart_date", kind="stable").reset_index(drop=True)
 
     if report:
@@ -208,7 +212,11 @@ def holdout_split(df: pd.DataFrame, is_sample: bool = False,
         raise SystemExit(f"Holdout start {cutoff:%Y-%m-%d} leaves the training or the holdout part empty "
                          f"(movies run {df['chart_date'].min():%Y-%m-%d} to {df['chart_date'].max():%Y-%m-%d}). "
                          "Is IS_SAMPLE_RUN set right?")
-    train, holdout = df[~is_holdout].reset_index(drop=True), df[is_holdout].reset_index(drop=True)
+    # Training only uses movies out of release (their critic scores have settled).
+    # With HOLDOUT_START set right this removes nothing; sample runs can lose a few.
+    in_release_train = int((~is_holdout & df["still_in_release"]).sum())
+    train = df[~is_holdout & ~df["still_in_release"]].reset_index(drop=True)
+    holdout = df[is_holdout].reset_index(drop=True)
 
     if report:
         heading("2. Holdout split")
@@ -218,6 +226,9 @@ def holdout_split(df: pd.DataFrame, is_sample: bool = False,
         for label, part in (("training", train), ("holdout", holdout)):
             print(f"{label:12} {len(part):>7,} {len(part) / len(df):>7.1%}  {part['chart_date'].min():%Y-%m-%d}"
                   f"     {part['chart_date'].max():%Y-%m-%d}")
+        print(f"Still in release (opening weekend final, critic scores may change): "
+              f"{int(holdout['still_in_release'].sum()):,} holdout movies"
+              + (f"; {in_release_train:,} before the holdout start left out of training" if in_release_train else ""))
         # Training only: the holdout's outcomes stay unseen until the final run (.kiro/steering/holdout.md).
         print("Median of each target (training):")
         for name, column in TARGETS.items():
