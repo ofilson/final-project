@@ -1,0 +1,152 @@
+"""Critic score model: predicts critical_score from what is known before release.
+
+Predicts critical_score (the average percentile rank of imdb_rating,
+metascore and rotten_tomatoes, using whichever a movie has; 75 = better
+reviewed than about 75% of films; see data/prep/make_final_dataset.py) from
+the same features as the box office model (features.py). The three scores
+themselves, and critical_score_count, are not inputs.
+
+How it works:
+    Model      MODEL: "tree" (gen 1, one decision tree) or "hgb" (gen 2,
+               gradient boosting); see training.py.
+    Target     critical_score as is (0-100). It is already a rank, so no
+               transform is needed, and errors are in percentile points.
+    Tuning     a grid search over PARAM_GRIDS[MODEL] with time-ordered
+               cross-validation on whole weekends (features.weekend_folds),
+               as in box_office_model.py.
+    Metric     RMSE in points (lower is better). Also reported: MAE and R2, the
+               share of movies predicted within WITHIN_POINTS points, and the
+               mean error (predicted - actual; positive means it predicts too
+               high on average).
+    Holdout    not scored unless SCORE_HOLDOUT is True (.kiro/steering/holdout.md).
+
+Outputs: as in box_office_model.py, with <name> = critic_score_<MODEL>.
+
+Usage (from the repo root), after adjusting the settings below:
+    python modeling/critic_score_model.py
+"""
+
+import sys
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from features import (HOLDOUT_START, TARGETS, add_derived, dataset_path, describe_features,  # noqa: E402
+                      describe_preprocessor, heading, holdout_split, load_dataset, weekend_folds)
+from training import (OUTPUT_DIR, describe_importances, describe_model, log_result, out_of_fold,  # noqa: E402
+                      report_tuning, save_outputs, tune)
+
+# --- Settings: edit these before a run ---------------------------------------
+IS_SAMPLE_RUN = False  # True: use data/sample_data/sample_final_dataset.csv instead of data/final_dataset.csv
+DATASET_PATH = dataset_path(IS_SAMPLE_RUN)
+MODEL = "hgb"  # "tree" (gen 1) or "hgb" (gen 2)
+RUN_NOTE = ""  # what changed in this run, for modeling/results/cv_scores.csv
+SCORE_HOLDOUT = False  # True only for the final run (see .kiro/steering/holdout.md)
+CV_SPLITS = 5  # time-ordered folds; keep the same in box_office_model.py for evaluate.py
+RANDOM_STATE = 42
+PARAM_GRIDS = {
+    "tree": {
+        "model__max_depth": [3, 4, 5, 6, 8, 10, 12, None],
+        "model__min_samples_leaf": [5, 10, 20, 40, 80],
+    },
+    "hgb": {
+        "model__learning_rate": [0.03, 0.1],
+        "model__max_iter": [200, 500],
+        "model__max_leaf_nodes": [15, 31],
+        "model__min_samples_leaf": [20, 40],
+        "model__l2_regularization": [0.0, 1.0],
+    },
+}
+WITHIN_POINTS = 10  # report: share of movies predicted within this many points
+TOP_FEATURES = 20  # permutation importances printed
+# ------------------------------------------------------------------------------
+
+TARGET = TARGETS["critic_score"]
+NAME = f"critic_score_{MODEL}"
+
+
+def scores(actual: pd.Series, predicted: np.ndarray) -> dict[str, float]:
+    """Metrics, all in critic score points except r2 and within."""
+    errors = predicted - actual.to_numpy()
+    return {
+        "rmse": float(np.sqrt(mean_squared_error(actual, predicted))),
+        "mae": float(mean_absolute_error(actual, predicted)),
+        "r2": float(r2_score(actual, predicted)),
+        "within": float((np.abs(errors) <= WITHIN_POINTS).mean()),
+        "mean_error": float(errors.mean()),
+    }
+
+
+def print_scores(title: str, result: dict[str, float], actual: pd.Series, predicted: np.ndarray) -> None:
+    print(title)
+    print(f"  RMSE                 {result['rmse']:.2f} points")
+    print(f"  MAE                  {result['mae']:.2f} points")
+    print(f"  R2                   {result['r2']:.3f}")
+    print(f"  Within {WITHIN_POINTS} points      {result['within']:.1%} of movies")
+    print(f"  Mean error           {result['mean_error']:+.2f} points (positive = predicts too high)")
+    print(f"  For scale: actual scores have a standard deviation of {actual.std():.2f} points; "
+          f"predictions range {predicted.min():.1f} to {predicted.max():.1f}")
+
+
+def main() -> int:
+    if not DATASET_PATH.exists():
+        sys.exit(f"{DATASET_PATH} not found. Run data/prep/make_final_dataset.py first.")
+    df = load_dataset(DATASET_PATH, report=True)
+    train, holdout, cutoff = holdout_split(df, is_sample=IS_SAMPLE_RUN, report=True)
+    train_X, holdout_X = add_derived(train), add_derived(holdout)
+    describe_features(train_X, holdout_X)
+
+    heading("4. Tuning")
+    grid = PARAM_GRIDS[MODEL]
+    print(f"Model: {MODEL}. Target: {TARGET} (0-100, no transform). Grid search over {grid}")
+    print(f"with {CV_SPLITS} time-ordered folds of whole weekends: each trains on earlier movies and is scored "
+          f"on the next block.")
+    train_y = train[TARGET]
+    folds = weekend_folds(train["chart_date"], CV_SPLITS)
+    search = tune(MODEL, grid, train_X, train_y, folds, RANDOM_STATE)
+    report_tuning(search, folds, train["chart_date"])
+    describe_preprocessor(search.best_estimator_.named_steps["features"])
+
+    heading("6. Out-of-fold predictions")
+    oof, last_fold_model = out_of_fold(search, train_X, train_y, folds)
+    oof_actual, oof_predicted = train_y.iloc[oof["row"]], oof["predicted"].to_numpy()
+    cv_scores = scores(oof_actual, oof_predicted)
+    print_scores(f"Every fold's scoring movies ({len(oof):,}), each predicted by the model of its fold:",
+                 cv_scores, oof_actual, oof_predicted)
+    describe_model(search.best_estimator_)
+    describe_importances(last_fold_model, train_X, train_y, folds, TOP_FEATURES, RANDOM_STATE)
+    save_outputs(NAME, search, train, oof, TARGET, oof_predicted.round(1))
+
+    heading("7. Holdout")
+    if SCORE_HOLDOUT:
+        predicted = search.best_estimator_.predict(holdout_X)
+        print_scores("Holdout scores:", scores(holdout[TARGET], predicted), holdout[TARGET], predicted)
+        pd.DataFrame({
+            "movie_key": holdout["movie_key"],
+            "chart_date": holdout["chart_date"].dt.date,
+            "actual": holdout[TARGET],
+            "predicted": predicted.round(1),
+        }).to_csv(OUTPUT_DIR / f"{NAME}_holdout.csv", index=False)
+        print(f"Saved the holdout predictions to {OUTPUT_DIR / f'{NAME}_holdout.csv'}")
+    else:
+        print("Not scored (SCORE_HOLDOUT = False). Compare runs on the cross-validation scores above.")
+
+    if not IS_SAMPLE_RUN:
+        best = search.best_index_
+        log_result("cv_scores.csv", {
+            "target": "critic_score", "column": TARGET, "model": MODEL, "note": RUN_NOTE,
+            "holdout_start": HOLDOUT_START, "train_movies": len(train), "folds": CV_SPLITS,
+            "cv_rmse": round(-search.cv_results_["mean_test_rmse"][best], 4),
+            "cv_rmse_std": round(search.cv_results_["std_test_rmse"][best], 4),
+            "cv_r2": round(search.cv_results_["mean_test_r2"][best], 4),
+            "oof_within_points": round(cv_scores["within"], 3),
+            "best_params": search.best_params_, "holdout_scored": SCORE_HOLDOUT,
+        })
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

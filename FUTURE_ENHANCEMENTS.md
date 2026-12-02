@@ -1,13 +1,14 @@
 # Future Enhancements
 
-Planned for mk2 unless marked otherwise.
+Planned for mk2 unless marked otherwise. Finished items are listed first.
 
-## Box office target
-- **Switch to opening weekend:** predict `inflation_adjusted_opening_weekend` (its log, as with total box office) instead of `inflation_adjusted_domestic_box_office`, in `box_office_tree.py` and as the box office goal in `evaluate.py` (the week's top opening weekend).
-  - Why: the total on The Numbers' movie page is likely the lifetime total for re-releases, not this run. The opening weekend is the gross on the weekend chart row where the movie was "(new)", so it is this run's for re-releases, events and new releases alike, and the yearly inflation factor comes from that chart's year. It is already in `final_dataset.csv`; no new data is needed.
-  - Downsides: limited releases that expand later open small, but they are rarely the week's top grosser and are more likely caught by the critic score model. Films that open modestly and hold for weeks are undervalued (see the legs model under More targets). One-night events on a weekday may show little or nothing for the weekend.
-  - Movies still in release: their opening weekend is already final, so `make_final_dataset.py` no longer needs to drop them for this target. Their critic scores may still be settling, so keep the drop for the critic score target, or flag them.
-  - Track-record features built on opening weekends only need the earlier movie to have opened, not the 12-week gap (critic score track records still need it).
+## Done in mk2
+- **Opening weekend target:** `box_office_model.py` predicts `inflation_adjusted_opening_weekend`, and `evaluate.py` scores the week's top opening weekend. It is the gross on the weekend chart where the movie was new, so it is this run's for re-releases and events too; the movie page's total is likely a re-release's lifetime total. Accepted downsides: limited releases that expand later open small (rarely the week's top grosser, and more likely caught by the critic score model), films that hold for weeks are undervalued (see the legs model under More targets), and one-night weekday events may show little for the weekend.
+- **Holdout pinned to a date:** `HOLDOUT_START` in `features.py`. Cross-validation folds now split on whole weekends too (`weekend_folds`).
+- **Gradient boosting:** `MODEL = "hgb"` in both model scripts (`HistGradientBoostingRegressor` with native categories); `"tree"` is the gen 1 baseline.
+- **Results table:** real-data runs append to `modeling/results/cv_scores.csv` and `modeling/results/weekly_picks.csv`. `evaluate.py` scores out-of-fold predictions on training weekends by default (`EVALUATE_ON = "cv"`), so weekly picks can be compared without the holdout.
+
+Not done, on purpose: keeping movies still in release for the opening weekend target. Their opening weekend is final, but they are the most recent movies, so with a fixed holdout date they would only add to the holdout, never to training. Track-record features built on opening weekends only need the earlier movie to have opened, not the 12-week gap (critic score track records still need it).
 
 ## Data
 - **Budget fill:** `make_final_dataset.py` fills a missing budget with the year + genre median, and TMDB's Animation and Family map to Adventure, whose median is a blockbuster budget. Small anime imports and kids' films end up "big budget" (in the sample, three Adventure films with no budget, including a Slime anime and Charlie the Wonderdog, get $110M). Options: fill from a closer group (e.g. year + genre + original language, or only other films that are also missing a budget), or for gen 2 leave it blank: `HistGradientBoostingRegressor` handles missing values itself, and `budget_missing` still marks them.
@@ -24,7 +25,7 @@ Planned for mk2 unless marked otherwise.
   Use it as a model input and to decide which movies count for each target (e.g. leave re-releases out of the critic score target). Re-releases and events stay in the data: they are real booking options for a theater.
 
 ## Gen 2 features
-- **Track records:** average earlier box office (and critic score) of each movie's cast, directors and writers (TMDB person ids), production companies, and franchise. Franchise is likely the strongest of these. All of it comes from data already collected.
+- **Track records:** average earlier opening weekend (and critic score) of each movie's cast, directors and writers (TMDB person ids), production companies, and franchise. Franchise is likely the strongest of these. All of it comes from data already collected.
   - Only count movies released before the one being predicted, and for critic scores at least 12 weeks before (`STILL_IN_RELEASE_WEEKS`), since recent scores are still settling. Using later movies leaks the answer.
   - Add a count of earlier movies next to each average, and leave the average blank when there are none. The data starts in 2000, so early movies have little history.
   - Compute them on the whole dataset in date order, before the holdout split.
@@ -44,8 +45,7 @@ Planned for mk2 unless marked otherwise.
   Options: rank each score among movies from the same release year instead of across all years; require a Metascore or Rotten Tomatoes score for the target; weight the sources by `critical_score_count`; leave out IMDb for recent films or adjust it by film age.
 
 ## Holdout
-- **Score the holdout once, at the end of mk2.** Choose features and settings on cross-validation scores only. If the holdout is checked after every change, the changes that happen to suit those 10% of movies get kept, and its score stops being a fair estimate. The working rule is in `.kiro/steering/holdout.md`.
-- **Pin the cutoff to a date:** `holdout_split` takes the most recent 10% of rows, so the cutoff moves whenever rows are added or dropped (keeping movies still in release, dropping COVID years, new categories). Set a fixed `HOLDOUT_START` date instead, so every mk2 run is scored against the same movies.
+- **Score the holdout once, at the end of mk2.** Choose features and settings on cross-validation scores only. If the holdout is checked after every change, the changes that happen to suit those 10% of movies get kept, and its score stops being a fair estimate. The working rule is in `.kiro/steering/holdout.md`; the final run sets `SCORE_HOLDOUT = True` in both model scripts and `EVALUATE_ON = "holdout"` in `evaluate.py`.
 - **Fresh test set:** movies released after the current data ends (November 2026), scraped later, were never seen during development. Scoring on them is the cleanest final check.
 
 ## More targets (later)
@@ -55,9 +55,8 @@ Planned for mk2 unless marked otherwise.
 How they help the comparison: opening weekend shows how big a film opens (how many screens to give it on day one) but not how long it holds (whether to keep it in week 2, 3, 4). A front-loaded franchise film and a slow word-of-mouth hit can open very differently and end with the same total. A legs model would show which films the opening weekend model undervalues, and whether pre-release data can see that at all.
 
 ## Gen 2 models
-- Random forest and gradient boosting (e.g. `HistGradientBoostingRegressor`, which handles categories and missing values natively) in place of the single decision tree.
-- Re-run `modeling/evaluate.py` (week-by-week picks vs the biggest-budget baseline) for each new model.
-- Keep a results table: the cross-validation score and `evaluate.py` points after each feature group or model is added, to show what each change contributed.
+- Random forest as another `MODEL` option, if gradient boosting needs a comparison.
+- Widen the `hgb` grid once the features settle (it is small for now so runs stay quick).
 
 ## Code
 - **Deduplicate the import scripts:** `get_ratings.py`, `get_movie_info.py`, `fix_matches.py` and `get_box_office.py` each have their own copies of `read_csv`, `write_csv`, `data_file`, `movie_year` and `extract_imdb_id`. Move them into one shared module.

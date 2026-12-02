@@ -11,6 +11,8 @@ Rows dropped (before anything is filled, so medians only use the movies kept):
     suspect match      tmdb_suspect_match is True: its tmdb_ columns may
                        describe another movie. Review them with
                        data/import/fix_matches.py to keep the movie.
+    no opening weekend inflation_adjusted_opening_weekend is blank: it is the
+                       box office model's target.
 
 What changes (columns not listed are kept as they are, in the same order):
     Critics      critical_score (after rotten_tomatoes): the average of the
@@ -135,6 +137,7 @@ WEAK_TMDB_GENRES = {"Science Fiction", "Fantasy", "Family"}
 
 REQUIRED_COLUMNS = [
     "chart_date",
+    "inflation_adjusted_opening_weekend",
     "still_in_release",
     "tmdb_suspect_match",
     "genre",
@@ -227,12 +230,14 @@ def kept_rows(df: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int]]:
     in_release = df["still_in_release"].str.strip().str.lower() == "true"
     no_score = df[CRITIC_SCORES].apply(pd.to_numeric, errors="coerce").isna().all(axis=1)
     suspect = df["tmdb_suspect_match"].fillna("").str.strip().str.lower() == "true"
+    no_opening = pd.to_numeric(df["inflation_adjusted_opening_weekend"], errors="coerce").isna()
     dropped = {
         "still_in_release": int(in_release.sum()),
         "no critic score": int((no_score & ~in_release).sum()),
         "suspect match": int((suspect & ~no_score & ~in_release).sum()),
+        "no opening weekend": int((no_opening & ~suspect & ~no_score & ~in_release).sum()),
     }
-    return df[~in_release & ~no_score & ~suspect], dropped
+    return df[~in_release & ~no_score & ~suspect & ~no_opening], dropped
 
 
 def fill(df: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int]]:

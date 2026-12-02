@@ -8,20 +8,27 @@ same holdout.
 Steps:
     load_dataset       read final_dataset.csv, parse the JSON list columns and
                        sort by chart_date (oldest first).
-    holdout_split      the most recent HOLDOUT_SHARE of movies, split on a
-                       weekend boundary, so no weekend is in both parts. The
+    holdout_split      every weekend from HOLDOUT_START on (a fixed date, so
+                       adding or dropping rows doesn't move it). The sample
+                       data has no movies before that date, so sample runs
+                       use the most recent SAMPLE_HOLDOUT_SHARE instead. The
                        holdout is only scored once, after tuning. Choose
                        features, targets and settings on cross-validation
                        scores only (see .kiro/steering/holdout.md).
+    weekend_folds      time-ordered cross-validation folds that split on
+                       weekend boundaries, like the holdout, so every movie of
+                       a week is scored by the same fold's model.
     add_derived        stateless columns built from one movie's own values
                        (release year and month, franchise flag, counts, ...).
     make_preprocessor  the encoders that learn from the training data
-                       (one-hot categories and multi-hot list items). Unknown
-                       (a blank The Numbers left) is 0 in every one-hot
-                       column: blanks are far more common in older films, so
-                       they aren't used as a signal. The encoders go
-                       inside the model pipeline, so in cross-validation each
-                       fold learns its categories from its own training part.
+                       (one-hot or native categories and multi-hot list
+                       items). Unknown (a blank The Numbers left) is 0 in
+                       every one-hot column, or missing for native
+                       categories: blanks are far more common in older films,
+                       so they aren't given a category of their own. The
+                       encoders go inside the model pipeline, so in
+                       cross-validation each fold learns its categories from
+                       its own training part.
 
 Reports (printed by the modeling scripts, so each run shows what was done):
     load_dataset(report=True)   rows, dates, movies per year, list columns read.
@@ -60,13 +67,19 @@ import numpy as np
 import pandas as pd
 from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.compose import ColumnTransformer
-from sklearn.preprocessing import OneHotEncoder
+from sklearn.model_selection import TimeSeriesSplit
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import FunctionTransformer, OneHotEncoder, OrdinalEncoder
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 
 # --- Settings ------------------------------------------------------------------
-HOLDOUT_SHARE = 0.10  # most recent share of movies kept out of training and tuning
-MIN_CATEGORY_COUNT = 10  # training movies a category needs for its own one-hot column; rarer ones share one
+# First weekend of the holdout (real data). Fixed for all of mk2: don't move it
+# to suit a result (see .kiro/steering/holdout.md). Aim for about 10% of movies;
+# holdout_split(report=True) prints the share.
+HOLDOUT_START = "2023-12-01"
+SAMPLE_HOLDOUT_SHARE = 0.10  # sample runs only: the sample's movies all come after HOLDOUT_START
+MIN_CATEGORY_COUNT = 10  # training movies a category needs for its own column or code; rarer ones share one
 MIN_LIST_ITEM_COUNT = 20  # training movies a list item (genre, studio, ...) needs for its own column
 # List column -> most items it gets columns for (the most common ones); None = no limit.
 LIST_COLUMNS = {
@@ -174,23 +187,33 @@ def load_dataset(path: Path, report: bool = False) -> pd.DataFrame:
     return df
 
 
-def holdout_split(df: pd.DataFrame, share: float = HOLDOUT_SHARE,
+def holdout_split(df: pd.DataFrame, is_sample: bool = False,
                   report: bool = False) -> tuple[pd.DataFrame, pd.DataFrame, pd.Timestamp]:
     """(training movies, holdout movies, first holdout chart_date). The holdout is
-    every weekend from the one where the most recent `share` of movies starts,
-    so it can be a little larger than `share`. df must be sorted by chart_date.
+    every weekend from HOLDOUT_START on. For the sample data (is_sample) it is
+    every weekend from the one where the most recent SAMPLE_HOLDOUT_SHARE of
+    movies starts. df must be sorted by chart_date.
 
-    Keep `share` fixed between runs, and don't use holdout scores to choose
-    features or settings: compare changes on cross-validation (TimeSeriesSplit
-    in the modeling scripts) and score the holdout once at the end."""
-    cutoff = df["chart_date"].iloc[int(len(df) * (1 - share))]
+    Keep HOLDOUT_START fixed between runs, and don't use holdout scores to
+    choose features or settings: compare changes on cross-validation
+    (weekend_folds) and score the holdout once at the end."""
+    if is_sample:
+        cutoff = df["chart_date"].iloc[int(len(df) * (1 - SAMPLE_HOLDOUT_SHARE))]
+        rule = f"the most recent {SAMPLE_HOLDOUT_SHARE:.0%} of the sample's movies, rounded to a whole weekend"
+    else:
+        cutoff = pd.Timestamp(HOLDOUT_START)
+        rule = "HOLDOUT_START"
     is_holdout = df["chart_date"] >= cutoff
+    if is_holdout.all() or not is_holdout.any():
+        raise SystemExit(f"Holdout start {cutoff:%Y-%m-%d} leaves the training or the holdout part empty "
+                         f"(movies run {df['chart_date'].min():%Y-%m-%d} to {df['chart_date'].max():%Y-%m-%d}). "
+                         "Is IS_SAMPLE_RUN set right?")
     train, holdout = df[~is_holdout].reset_index(drop=True), df[is_holdout].reset_index(drop=True)
 
     if report:
         heading("2. Holdout split")
-        print(f"Holdout = every weekend from {cutoff:%Y-%m-%d} on (the most recent {share:.0%} of movies, "
-              f"rounded to a whole weekend). It is only scored once, after tuning.")
+        print(f"Holdout = every weekend from {cutoff:%Y-%m-%d} on ({rule}). It is only scored once, "
+              f"after tuning.")
         print(f"{'':12} {'movies':>7} {'share':>7}  {'first weekend':13}  {'last weekend':12}")
         for label, part in (("training", train), ("holdout", holdout)):
             print(f"{label:12} {len(part):>7,} {len(part) / len(df):>7.1%}  {part['chart_date'].min():%Y-%m-%d}"
@@ -199,6 +222,28 @@ def holdout_split(df: pd.DataFrame, share: float = HOLDOUT_SHARE,
         for name, column in TARGETS.items():
             print(f"  {name:16} training {train[column].median():>14,.2f}   holdout {holdout[column].median():>14,.2f}")
     return train, holdout, cutoff
+
+
+def weekend_folds(dates: pd.Series, n_splits: int) -> list[tuple[np.ndarray, np.ndarray]]:
+    """Time-ordered cross-validation folds as (fit rows, score rows), split on
+    weekends: TimeSeriesSplit over the distinct chart_dates, so each fold trains
+    on earlier weekends and is scored on the next block of whole weekends.
+    dates must be sorted (row positions are returned)."""
+    values = dates.to_numpy()
+    weeks = np.unique(values)
+    if len(weeks) <= n_splits:
+        raise SystemExit(f"Only {len(weeks)} weekends in the training part; need more than {n_splits} folds.")
+    return [(np.flatnonzero(np.isin(values, weeks[fit])), np.flatnonzero(np.isin(values, weeks[score])))
+            for fit, score in TimeSeriesSplit(n_splits=n_splits).split(weeks)]
+
+
+def describe_folds(folds: list, dates: pd.Series, fold_scores: list[str] | None = None) -> None:
+    """One line per fold: its training and scoring rows and dates, plus an optional score."""
+    for i, (fit_rows, score_rows) in enumerate(folds):
+        score = f": {fold_scores[i]}" if fold_scores else ""
+        print(f"  fold {i + 1}: trained on {len(fit_rows):>5,} movies to {dates.iloc[fit_rows[-1]]:%Y-%m-%d}, "
+              f"scored on {len(score_rows):,} from {dates.iloc[score_rows[0]]:%Y-%m-%d} to "
+              f"{dates.iloc[score_rows[-1]]:%Y-%m-%d}{score}")
 
 
 # ---------------------------------------------------------------------------
@@ -336,13 +381,42 @@ class KnownOneHotEncoder(BaseEstimator, TransformerMixin):
         return self.encoder_.get_feature_names_out()
 
 
-def make_preprocessor() -> ColumnTransformer:
+def unknown_to_missing(X: pd.DataFrame) -> pd.DataFrame:
+    """UNKNOWN -> NaN, so native categories treat it as missing, not as a category.
+    A module-level function (not a lambda) so fitted models can be saved."""
+    return X.astype(object).mask(X == UNKNOWN, np.nan)
+
+
+def native_category_encoder() -> Pipeline:
+    """Categories -> integer codes for a model that handles categories itself
+    (HistGradientBoostingRegressor). Categories in fewer than MIN_CATEGORY_COUNT
+    training movies share one code. Unknown and categories first seen in new data
+    are missing (NaN), which the model sends down its own learned branch."""
+    return Pipeline([
+        ("unknown", FunctionTransformer(unknown_to_missing, feature_names_out="one-to-one")),
+        ("codes", OrdinalEncoder(handle_unknown="use_encoded_value", unknown_value=np.nan,
+                                 encoded_missing_value=np.nan, min_frequency=MIN_CATEGORY_COUNT)),
+    ])
+
+
+# Output column positions of the native categories in make_preprocessor(native_categories=True):
+# the numeric and 0/1 columns come first, then the categories, then the lists.
+NATIVE_CATEGORY_POSITIONS = list(range(len(NUMERIC_COLUMNS + BINARY_COLUMNS),
+                                       len(NUMERIC_COLUMNS + BINARY_COLUMNS + CATEGORICAL_COLUMNS)))
+
+
+def make_preprocessor(native_categories: bool = False) -> ColumnTransformer:
     """Encoders for add_derived's output. Categories: one-hot, rare ones share an
-    "infrequent" column and Unknown is all zeros. Lists: multi-hot, items below
-    MIN_LIST_ITEM_COUNT are left out."""
+    "infrequent" column and Unknown is all zeros; or with native_categories, one
+    integer-code column each (positions NATIVE_CATEGORY_POSITIONS), Unknown
+    missing. Lists: multi-hot, items below MIN_LIST_ITEM_COUNT are left out."""
+    if native_categories:
+        categories = [("categories", native_category_encoder(), CATEGORICAL_COLUMNS)]
+    else:
+        categories = [(name, KnownOneHotEncoder(), [name]) for name in CATEGORICAL_COLUMNS]
     transformers = [
         ("numeric", "passthrough", NUMERIC_COLUMNS + BINARY_COLUMNS),
-        *[(name, KnownOneHotEncoder(), [name]) for name in CATEGORICAL_COLUMNS],
+        *categories,
         *[(name, MultiHotEncoder(max_items=limit), [name]) for name, limit in LIST_COLUMNS.items()],
     ]
     return ColumnTransformer(transformers, verbose_feature_names_out=False)
@@ -359,6 +433,35 @@ def describe_preprocessor(preprocessor: ColumnTransformer) -> None:
     passthrough = NUMERIC_COLUMNS + BINARY_COLUMNS
     print(f"Numeric and 0/1: {len(passthrough)} columns, passed through unchanged")
 
+    if "categories" in preprocessor.named_transformers_:
+        describe_native_categories(preprocessor.named_transformers_["categories"])
+    else:
+        describe_one_hot(preprocessor)
+
+    print(f"\nMulti-hot (an item needs {MIN_LIST_ITEM_COUNT}+ training movies, and only the most common are kept "
+          f"up to the limit in LIST_COLUMNS; the rest are left out):")
+    for name, limit in LIST_COLUMNS.items():
+        encoder = preprocessor.named_transformers_[name]
+        cap = "no limit" if limit is None else f"limit {limit}"
+        items = short_list(encoder.items_) if encoder.items_ else "(none common enough)"
+        print(f"  {name:24} {len(encoder.items_):>3} columns of {encoder.n_seen_:,} items seen ({cap}): {items}")
+    print(f"\nTotal: {len(preprocessor.get_feature_names_out())} columns go into the model")
+
+
+def describe_native_categories(encoder: Pipeline) -> None:
+    codes = encoder.named_steps["codes"]
+    print(f"\nNative categories, one integer-code column each (a category needs {MIN_CATEGORY_COUNT}+ training "
+          f"movies for its own code; rarer ones share one; {UNKNOWN} and ones first seen in new data are missing):")
+    rare_lists = getattr(codes, "infrequent_categories_", [None] * len(CATEGORICAL_COLUMNS))
+    for name, categories, rare in zip(CATEGORICAL_COLUMNS, codes.categories_, rare_lists):
+        rare = [] if rare is None else list(rare)
+        kept = [c for c in categories if not pd.isna(c) and c not in set(rare)]
+        print(f"  {name:24} {len(kept) + bool(rare):>3} codes: {short_list(kept)}")
+        if rare:
+            print(f"  {'':24}     {len(rare)} grouped as infrequent: {short_list(rare, 4)}")
+
+
+def describe_one_hot(preprocessor: ColumnTransformer) -> None:
     print(f"\nOne-hot (a category needs {MIN_CATEGORY_COUNT}+ training movies for its own column; rarer ones "
           f"and ones first seen in new data share <column>_infrequent_sklearn; {UNKNOWN} gets no column and is "
           f"0 in all of them):")
@@ -377,12 +480,3 @@ def describe_preprocessor(preprocessor: ColumnTransformer) -> None:
             print(f"  {'':24}     {len(rare)} grouped as infrequent: {short_list(rare, 4)}")
         if encoder.n_unknown_:
             print(unknown)
-
-    print(f"\nMulti-hot (an item needs {MIN_LIST_ITEM_COUNT}+ training movies, and only the most common are kept "
-          f"up to the limit in LIST_COLUMNS; the rest are left out):")
-    for name, limit in LIST_COLUMNS.items():
-        encoder = preprocessor.named_transformers_[name]
-        cap = "no limit" if limit is None else f"limit {limit}"
-        items = short_list(encoder.items_) if encoder.items_ else "(none common enough)"
-        print(f"  {name:24} {len(encoder.items_):>3} columns of {encoder.n_seen_:,} items seen ({cap}): {items}")
-    print(f"\nTotal: {len(preprocessor.get_feature_names_out())} columns go into the model")

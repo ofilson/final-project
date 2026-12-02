@@ -43,8 +43,8 @@ files.
 | 4. Clean | `data/prep/initial_cleaning.py` | `movie_data.csv` | `movie_data_cleaned.csv` |
 | 5. Fix matches | `data/import/fix_matches.py` | the import files | `match_review.csv`, then the fixed import files |
 | 6. Final dataset | `data/prep/make_final_dataset.py` | `movie_data_cleaned.csv` | `final_dataset.csv` |
-| 7. Models | `modeling/box_office_tree.py`, `modeling/critic_score_tree.py` | `final_dataset.csv` | `modeling/output/` |
-| 8. Evaluate | `modeling/evaluate.py` | `final_dataset.csv`, the saved models | `modeling/output/evaluation_weeks.csv` |
+| 7. Models | `modeling/box_office_model.py`, `modeling/critic_score_model.py` | `final_dataset.csv` | `modeling/output/`, `modeling/results/cv_scores.csv` |
+| 8. Evaluate | `modeling/evaluate.py` | `final_dataset.csv`, step 7's predictions | `modeling/output/`, `modeling/results/weekly_picks.csv` |
 
 Notes on the steps:
 
@@ -53,15 +53,22 @@ Notes on the steps:
   Between runs, review `skipped.csv` (see the script's docstring).
 - **5.** Lists the movies step 4 flagged as possible wrong matches. Fill in the fixes, rerun this
   script, then rerun step 4.
+- **7.** `MODEL` picks `"hgb"` (gradient boosting, gen 2) or `"tree"` (the gen 1 decision tree). The box
+  office model predicts opening weekend. Set `RUN_NOTE` to say what changed; each real-data run adds a
+  row to `modeling/results/`, which is committed.
+- **8.** Scores out-of-fold predictions on the training weekends by default (`EVALUATE_ON = "cv"`). Set
+  `BOX_OFFICE_MODEL` and `CRITIC_SCORE_MODEL` to the models step 7 ran.
 - `data/prep/find_nulls.py` counts the empty values in a cleaned file, to check steps 4 and 6.
 
 Every script prints a report of what it did. The details of each step are in its docstring.
 
 ## Holdout rule
 
-The most recent 10% of movies are the holdout. It is scored once, at the end of each model
-generation. While building, choose features and settings on the cross-validation scores the
-modeling scripts print, not on holdout scores or `evaluate.py` results. The full rule is in
+Every weekend from `HOLDOUT_START` (in `modeling/features.py`) on is the holdout, about the most
+recent 10% of movies. It is scored once, at the end of each model generation: set
+`SCORE_HOLDOUT = True` in both model scripts and `EVALUATE_ON = "holdout"` in `evaluate.py`. While
+building, choose features and settings on the cross-validation scores and the `EVALUATE_ON = "cv"`
+weekly picks. The full rule is in
 [.kiro/steering/holdout.md](.kiro/steering/holdout.md).
 
 ## Further work
