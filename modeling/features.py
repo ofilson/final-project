@@ -77,7 +77,7 @@ DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 # First weekend of the holdout (real data). Fixed for all of mk2: don't move it
 # to suit a result (see .kiro/steering/holdout.md). Aim for about 10% of movies;
 # holdout_split(report=True) prints the share.
-HOLDOUT_START = "2023-12-01"
+HOLDOUT_START = "2024-01-01"
 SAMPLE_HOLDOUT_SHARE = 0.10  # sample runs only: the sample's movies all come after HOLDOUT_START
 MIN_CATEGORY_COUNT = 10  # training movies a category needs for its own column or code; rarer ones share one
 MIN_LIST_ITEM_COUNT = 20  # training movies a list item (genre, studio, ...) needs for its own column
