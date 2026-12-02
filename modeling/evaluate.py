@@ -39,6 +39,10 @@ Points per week (0 to 2 for each side):
     +1 if one of the 2 picks is the week's top opening weekend
        (inflation_adjusted_opening_weekend),
     +1 if one of the 2 picks is the week's top critic score (critical_score).
+       Only in weeks where no movie is still in release (still_in_release):
+       until then a movie's critic scores may change, so the top one isn't
+       known yet. Those weeks are worth 1 point. All cv weeks are out of
+       release; only the last weeks of the holdout are affected.
     One movie that is top in both earns both points.
 
 Reported:
@@ -128,8 +132,12 @@ def bootstrap_interval(gaps: np.ndarray, rng: np.random.Generator) -> tuple[floa
 
 def needed(path: Path, goal: str) -> Path:
     if not path.exists():
+        setting = "BOX_OFFICE_MODEL" if goal == "box_office" else "CRITIC_SCORE_MODEL"
         model = BOX_OFFICE_MODEL if goal == "box_office" else CRITIC_SCORE_MODEL
-        sys.exit(f"{path} not found. Run modeling/{SCRIPTS[goal]} with MODEL = {model!r} first.")
+        found = sorted(p.name for p in OUTPUT_DIR.glob(f"{goal}_*_cv_predictions.csv"))
+        sys.exit(f"{path} not found. Either run modeling/{SCRIPTS[goal]} with MODEL = {model!r}, or set "
+                 f"{setting} at the top of this script to the model you ran "
+                 f"(found: {', '.join(found) or 'none'}).")
     return path
 
 
@@ -162,6 +170,7 @@ def holdout_movies(holdout: pd.DataFrame) -> pd.DataFrame:
 def evaluate_weeks(movies: pd.DataFrame) -> pd.DataFrame:
     """One row per week with more than PICKS movies."""
     rows = []
+    settled = settled_weeks(movies)
     for date, week in movies.groupby("chart_date", sort=True):
         if len(week) <= PICKS:
             continue
@@ -183,8 +192,14 @@ def evaluate_weeks(movies: pd.DataFrame) -> pd.DataFrame:
             "same_picks": set(picks["model"]) == set(baseline_picks),
             "one_pick_same": box_office_pick == biggest_budget,
             "random_points": 0.0,
+            "critic_score_counted": date in settled,
         }
         for goal, target in GOALS.items():
+            if goal == "critic_score" and not row["critic_score_counted"]:
+                row["top_critic_score"] = ""
+                for side in SIDES:
+                    row[f"{side}_critic_score_hit"] = 0
+                continue
             tops = set(week.index[week[target] == week[target].max()])
             row[f"top_{goal}"] = " | ".join(names[sorted(tops)])
             row["random_points"] += random_hit_chance(len(week), len(tops))
@@ -200,29 +215,39 @@ def evaluate_weeks(movies: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def settled_weeks(movies: pd.DataFrame) -> set:
+    """chart_dates where no movie is still in release: the critic score goal counts there."""
+    return set(movies.groupby("chart_date")["still_in_release"].any().loc[lambda s: ~s].index)
+
+
 def report(weeks: pd.DataFrame, rng: np.random.Generator) -> dict:
     """Print the comparison; return the numbers for the results log."""
     n = len(weeks)
-    ceiling, random = 2 * n, weeks["random_points"].sum()
-    summary = {"weeks": n, "random_points": round(random, 1)}
+    counted = weeks["critic_score_counted"]
+    ceiling, random = n + int(counted.sum()), weeks["random_points"].sum()
+    summary = {"weeks": n, "critic_weeks": int(counted.sum()), "random_points": round(random, 1)}
 
     heading("3. Points")
     print("1 point a week for booking the top opening weekend, 1 for the top critic score (a movie that is "
           "both earns 2).")
+    if not counted.all():
+        print(f"The critic score point is left out of {int((~counted).sum())} week(s) with a movie still in release "
+              f"(its scores may change), so the ceiling is {ceiling}, not {2 * n}.")
     print(f"\n  {'':10} {'points':>8} {'of':>4} {'top opening':>12} {'top critic':>11} {'skill':>7}")
     for side in SIDES:
         points = weeks[f"{side}_points"].sum()
         skill = (points - random) / (ceiling - random)
         summary.update({f"{side}_points": int(points), f"{side}_skill": round(skill, 3),
                         f"{side}_top_opening": round(weeks[f"{side}_box_office_hit"].mean(), 3),
-                        f"{side}_top_critic": round(weeks[f"{side}_critic_score_hit"].mean(), 3)})
+                        f"{side}_top_critic": round(weeks.loc[counted, f"{side}_critic_score_hit"].mean(), 3)})
+        critic = f"{weeks.loc[counted, f'{side}_critic_score_hit'].mean():>11.0%}" if counted.any() else f"{'-':>11}"
         print(f"  {side:10} {points:>8} {ceiling:>4} {weeks[f'{side}_box_office_hit'].mean():>12.0%} "
-              f"{weeks[f'{side}_critic_score_hit'].mean():>11.0%} {skill:>7.2f}")
+              f"{critic} {skill:>7.2f}")
     print(f"  {'random':10} {random:>8.1f} {ceiling:>4} {'':>12} {'':>11} {0:>7.2f}")
     print("top opening / top critic: share of weeks that side booked the week's top movie.")
     print("skill: (points - random) / (ceiling - random); 0 = random, 1 = both top movies every week.")
-    both = weeks["top_box_office"] == weeks["top_critic_score"]
-    print(f"In {int(both.sum())} of {n} weeks the top opening weekend was also the top critic score.")
+    both = counted & (weeks["top_box_office"] == weeks["top_critic_score"])
+    print(f"In {int(both.sum())} of {int(counted.sum())} weeks the top opening weekend was also the top critic score.")
 
     heading("4. Model vs baseline")
     gaps = (weeks["model_points"] - weeks["baseline_points"]).to_numpy(dtype=float)

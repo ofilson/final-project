@@ -19,6 +19,8 @@ How it works:
                mean error (predicted - actual; positive means it predicts too
                high on average).
     Holdout    not scored unless SCORE_HOLDOUT is True (.kiro/steering/holdout.md).
+               Movies still in release are left out of the holdout scores:
+               their critic scores may still change.
 
 Outputs: as in box_office_model.py, with <name> = critic_score_<MODEL>.
 
@@ -123,10 +125,18 @@ def main() -> int:
     heading("7. Holdout")
     if SCORE_HOLDOUT:
         predicted = search.best_estimator_.predict(holdout_X)
-        print_scores("Holdout scores:", scores(holdout[TARGET], predicted), holdout[TARGET], predicted)
+        settled = ~holdout["still_in_release"].to_numpy()
+        if settled.sum() >= 2:
+            print_scores(f"Holdout scores ({int(settled.sum()):,} movies out of release; the "
+                         f"{int((~settled).sum()):,} still in release are left out, their scores may still change):",
+                         scores(holdout[TARGET][settled], predicted[settled]), holdout[TARGET][settled],
+                         predicted[settled])
+        else:
+            print("Not scored: fewer than 2 holdout movies are out of release.")
         pd.DataFrame({
             "movie_key": holdout["movie_key"],
             "chart_date": holdout["chart_date"].dt.date,
+            "still_in_release": holdout["still_in_release"],
             "actual": holdout[TARGET],
             "predicted": predicted.round(1),
         }).to_csv(OUTPUT_DIR / f"{NAME}_holdout.csv", index=False)
