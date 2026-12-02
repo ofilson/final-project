@@ -26,7 +26,9 @@ How it works:
                off by 2x the same at $1M and at $100M. Also reported: R2 on the
                log scale, MAE in dollars, and the median error factor (half of
                the movies are predicted within this factor, e.g. 1.8 = within
-               1.8x).
+               1.8x). And how well each week's releases are ranked against
+               each other (training.week_ranking), which is what a booker's
+               picks depend on.
     Holdout    not scored unless SCORE_HOLDOUT is True: compare runs on the
                cross-validation scores, and score the holdout once at the end
                of mk2 (.kiro/steering/holdout.md).
@@ -55,7 +57,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from features import (HOLDOUT_START, TARGETS, add_derived, dataset_path, describe_features,  # noqa: E402
                       describe_preprocessor, heading, holdout_split, load_dataset, weekend_folds)
 from training import (OUTPUT_DIR, describe_importances, describe_model, log_result, out_of_fold,  # noqa: E402
-                      report_tuning, save_outputs, tune)
+                      print_week_ranking, report_tuning, save_outputs, tune, week_ranking)
 
 # --- Settings: edit these before a run ---------------------------------------
 IS_SAMPLE_RUN = False  # True: use data/sample_data/sample_final_dataset.csv instead of data/final_dataset.csv
@@ -128,6 +130,9 @@ def main() -> int:
     oof, last_fold_model = out_of_fold(search, train_X, train_y, folds)
     cv_scores = scores(train[TARGET].iloc[oof["row"]], oof["predicted"].to_numpy())
     print_scores(f"Every fold's scoring movies ({len(oof):,}), each predicted by the model of its fold:", cv_scores)
+    ranking = week_ranking(train["chart_date"].iloc[oof["row"]], train[TARGET].iloc[oof["row"]],
+                           oof["predicted"].to_numpy())
+    print_week_ranking(ranking, "opening weekend")
     describe_model(search.best_estimator_)
     describe_importances(last_fold_model, train_X, train_y, folds, TOP_FEATURES, RANDOM_STATE)
     save_outputs(NAME, search, train, oof, TARGET, np.expm1(oof["predicted"].to_numpy()).round())
@@ -156,6 +161,7 @@ def main() -> int:
             "cv_rmse_std": round(search.cv_results_["std_test_rmse"][best], 4),
             "cv_r2": round(search.cv_results_["mean_test_r2"][best], 4),
             "oof_median_error_factor": round(cv_scores["median_error_factor"], 3),
+            "oof_week_spearman": round(ranking["week_spearman"], 3), "oof_week_top1": round(ranking["week_top1"], 3),
             "best_params": search.best_params_, "holdout_scored": SCORE_HOLDOUT,
         })
     return 0

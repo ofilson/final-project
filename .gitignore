@@ -20,6 +20,8 @@ data/match_review.csv
 data/match_review_log.csv
 data/movie_data_cleaned.csv
 data/final_dataset.csv
+data/category_review.csv
+data/budget_review.csv
 data/backups/
 data/sample_data/backups/
 data/import/cache/
