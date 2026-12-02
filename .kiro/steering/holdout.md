@@ -14,12 +14,11 @@ When building or changing features, targets or models:
   unless the user asks for the final run.
 - To test the week-by-week evaluation logic during development, run it on CV folds
   or on the sample data (`IS_SAMPLE_RUN = True`), not on the real holdout.
-- Keep the holdout cutoff fixed. Don't change `HOLDOUT_SHARE` or the split to make
-  room for a new idea.
-- Track-record and competition features may use movies from before the cutoff and
-  must only use movies released before the one being predicted (with the 12-week
-  gap described in FUTURE_ENHANCEMENTS.md), so they are the same whether or not a
-  movie is in the holdout.
+- Keep the holdout cutoff fixed. Don't change `HOLDOUT_SHARE` (or `HOLDOUT_START`,
+  once the cutoff is pinned to a date) or the split to make room for a new idea.
+- Track-record features must only use movies released before the one being
+  predicted (with the gaps described in FUTURE_ENHANCEMENTS.md), so they are the
+  same whether or not a movie is in the holdout.
 - Fixing a data error (a wrong budget, a bad match) is fine wherever it was found,
   as long as the fix is a general rule or a correction to the source data, not a
   tweak chosen because it raises a holdout score.
