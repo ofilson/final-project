@@ -17,7 +17,8 @@ How it works:
     Metric     RMSE in points (lower is better). Also reported: MAE and R2, the
                share of movies predicted within WITHIN_POINTS points, and the
                mean error (predicted - actual; positive means it predicts too
-               high on average).
+               high on average). And how well each week's releases are
+               ranked against each other (training.week_ranking).
     Holdout    not scored unless SCORE_HOLDOUT is True (.kiro/steering/holdout.md).
                Movies still in release are left out of the holdout scores:
                their critic scores may still change.
@@ -39,7 +40,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from features import (HOLDOUT_START, TARGETS, add_derived, dataset_path, describe_features,  # noqa: E402
                       describe_preprocessor, heading, holdout_split, load_dataset, weekend_folds)
 from training import (OUTPUT_DIR, describe_importances, describe_model, log_result, out_of_fold,  # noqa: E402
-                      report_tuning, save_outputs, tune)
+                      print_week_ranking, report_tuning, save_outputs, tune, week_ranking)
 
 # --- Settings: edit these before a run ---------------------------------------
 IS_SAMPLE_RUN = False  # True: use data/sample_data/sample_final_dataset.csv instead of data/final_dataset.csv
@@ -118,6 +119,8 @@ def main() -> int:
     cv_scores = scores(oof_actual, oof_predicted)
     print_scores(f"Every fold's scoring movies ({len(oof):,}), each predicted by the model of its fold:",
                  cv_scores, oof_actual, oof_predicted)
+    ranking = week_ranking(train["chart_date"].iloc[oof["row"]], oof_actual, oof_predicted)
+    print_week_ranking(ranking, "critic score")
     describe_model(search.best_estimator_)
     describe_importances(last_fold_model, train_X, train_y, folds, TOP_FEATURES, RANDOM_STATE)
     save_outputs(NAME, search, train, oof, TARGET, oof_predicted.round(1))
@@ -153,6 +156,7 @@ def main() -> int:
             "cv_rmse_std": round(search.cv_results_["std_test_rmse"][best], 4),
             "cv_r2": round(search.cv_results_["mean_test_r2"][best], 4),
             "oof_within_points": round(cv_scores["within"], 3),
+            "oof_week_spearman": round(ranking["week_spearman"], 3), "oof_week_top1": round(ranking["week_top1"], 3),
             "best_params": search.best_params_, "holdout_scored": SCORE_HOLDOUT,
         })
     return 0

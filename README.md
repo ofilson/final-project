@@ -58,6 +58,8 @@ Notes on the steps:
   row to `modeling/results/`, which is committed.
 - **8.** Scores out-of-fold predictions on the training weekends by default (`EVALUATE_ON = "cv"`). Set
   `BOX_OFFICE_MODEL` and `CRITIC_SCORE_MODEL` to the models step 7 ran.
+- `data/prep/review_data.py` checks `final_dataset.csv` for blanks by year, movie category candidates
+  (re-releases, concerts, events) and budgets that may be wrong. It only looks at inputs, never outcomes.
 - `data/prep/find_nulls.py` counts the empty values in a cleaned file, to check steps 4 and 6.
 
 Every script prints a report of what it did. The details of each step are in its docstring.

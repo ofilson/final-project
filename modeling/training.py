@@ -17,6 +17,10 @@ Steps:
                            and used to predict its scoring part. These are the
                            predictions evaluate.py scores when EVALUATE_ON = "cv",
                            and the last fold's model gives the importances.
+    week_ranking           how well the out-of-fold predictions rank each week's
+                           releases against each other, which is what
+                           evaluate.py's picks depend on (RMSE averages over
+                           all movies, most of them small).
     describe_importances   permutation importance on the last fold's scoring
                            part: how much the CV score drops when one input
                            column is shuffled. Works the same for every model,
@@ -43,6 +47,7 @@ from features import NATIVE_CATEGORY_POSITIONS, describe_folds, make_preprocesso
 RESULTS_DIR = Path(__file__).resolve().parent / "results"  # committed: the record of every real run
 OUTPUT_DIR = Path(__file__).resolve().parent / "output"  # not committed: models and predictions
 IMPORTANCE_REPEATS = 5  # shuffles per column in describe_importances
+MIN_WEEK_MOVIES = 3  # week_ranking skips smaller weeks, as evaluate.py does (it books 2)
 
 
 def _tree(random_state: int):
@@ -91,6 +96,45 @@ def out_of_fold(search: GridSearchCV, X: pd.DataFrame, y: pd.Series, folds: list
         model = clone(search.best_estimator_).fit(X.iloc[fit_rows], y.iloc[fit_rows])
         parts.append(pd.DataFrame({"row": score_rows, "fold": i + 1, "predicted": model.predict(X.iloc[score_rows])}))
     return pd.concat(parts, ignore_index=True), model
+
+
+def week_ranking(dates: pd.Series, actual: np.ndarray, predicted: np.ndarray) -> dict[str, float]:
+    """Ranking within each week of MIN_WEEK_MOVIES+ releases:
+        week_spearman  mean over weeks of the rank correlation between predicted
+                       and actual (1 = the week's order exactly right, 0 = no
+                       better than chance). A week where every prediction is
+                       equal (a tree leaf) counts as 0; a week where every
+                       actual value is equal is skipped.
+        week_top1      share of weeks where the top prediction is the week's top
+                       movie. When predictions tie for the top, each tied movie
+                       counts as a share of the pick.
+        weeks          the weeks counted for week_top1."""
+    weeks = pd.DataFrame({"week": np.asarray(dates), "actual": np.asarray(actual, dtype=float),
+                          "predicted": np.asarray(predicted, dtype=float)})
+    correlations, top_hits = [], []
+    for _, week in weeks.groupby("week"):
+        if len(week) < MIN_WEEK_MOVIES:
+            continue
+        tops = week["actual"] == week["actual"].max()
+        picked = week["predicted"] == week["predicted"].max()
+        top_hits.append((tops & picked).sum() / picked.sum())
+        if week["actual"].nunique() < 2:
+            continue
+        if week["predicted"].nunique() < 2:
+            correlations.append(0.0)
+            continue
+        correlations.append(week["actual"].rank().corr(week["predicted"].rank()))
+    return {
+        "week_spearman": float(np.mean(correlations)) if correlations else float("nan"),
+        "week_top1": float(np.mean(top_hits)) if top_hits else float("nan"),
+        "weeks": len(top_hits),
+    }
+
+
+def print_week_ranking(result: dict[str, float], what: str) -> None:
+    print(f"Ranking within each week ({result['weeks']:,} weeks with {MIN_WEEK_MOVIES}+ releases):")
+    print(f"  Rank correlation     {result['week_spearman']:.3f} (1 = each week's order exactly right, 0 = chance)")
+    print(f"  Top pick right       {result['week_top1']:.1%} of weeks (the top prediction was the week's top {what})")
 
 
 def describe_model(model: Pipeline) -> None:
