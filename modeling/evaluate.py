@@ -128,8 +128,12 @@ def bootstrap_interval(gaps: np.ndarray, rng: np.random.Generator) -> tuple[floa
 
 def needed(path: Path, goal: str) -> Path:
     if not path.exists():
+        setting = "BOX_OFFICE_MODEL" if goal == "box_office" else "CRITIC_SCORE_MODEL"
         model = BOX_OFFICE_MODEL if goal == "box_office" else CRITIC_SCORE_MODEL
-        sys.exit(f"{path} not found. Run modeling/{SCRIPTS[goal]} with MODEL = {model!r} first.")
+        found = sorted(p.name for p in OUTPUT_DIR.glob(f"{goal}_*_cv_predictions.csv"))
+        sys.exit(f"{path} not found. Either run modeling/{SCRIPTS[goal]} with MODEL = {model!r}, or set "
+                 f"{setting} at the top of this script to the model you ran "
+                 f"(found: {', '.join(found) or 'none'}).")
     return path
 
 

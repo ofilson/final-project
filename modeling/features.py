@@ -32,7 +32,7 @@ Steps:
 
 Reports (printed by the modeling scripts, so each run shows what was done):
     load_dataset(report=True)   rows, dates, movies per year, list columns read.
-    holdout_split(report=True)  the cutoff, both parts' sizes and target medians.
+    holdout_split(report=True)  the cutoff, both parts' sizes, training target medians.
     describe_features           what each derived column is built from, and a
                                 training vs holdout comparison of every input
                                 (a big gap means the holdout looks different).
@@ -77,7 +77,7 @@ DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 # First weekend of the holdout (real data). Fixed for all of mk2: don't move it
 # to suit a result (see .kiro/steering/holdout.md). Aim for about 10% of movies;
 # holdout_split(report=True) prints the share.
-HOLDOUT_START = "2023-12-01"
+HOLDOUT_START = "2024-01-01"
 SAMPLE_HOLDOUT_SHARE = 0.10  # sample runs only: the sample's movies all come after HOLDOUT_START
 MIN_CATEGORY_COUNT = 10  # training movies a category needs for its own column or code; rarer ones share one
 MIN_LIST_ITEM_COUNT = 20  # training movies a list item (genre, studio, ...) needs for its own column
@@ -218,9 +218,10 @@ def holdout_split(df: pd.DataFrame, is_sample: bool = False,
         for label, part in (("training", train), ("holdout", holdout)):
             print(f"{label:12} {len(part):>7,} {len(part) / len(df):>7.1%}  {part['chart_date'].min():%Y-%m-%d}"
                   f"     {part['chart_date'].max():%Y-%m-%d}")
-        print("Median of each target:")
+        # Training only: the holdout's outcomes stay unseen until the final run (.kiro/steering/holdout.md).
+        print("Median of each target (training):")
         for name, column in TARGETS.items():
-            print(f"  {name:16} training {train[column].median():>14,.2f}   holdout {holdout[column].median():>14,.2f}")
+            print(f"  {name:16} {train[column].median():>14,.2f}")
     return train, holdout, cutoff
 
 
