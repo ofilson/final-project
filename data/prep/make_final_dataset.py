@@ -12,6 +12,10 @@ Rows dropped (before anything is filled, so medians only use the movies kept):
                        data/import/fix_matches.py to keep the movie.
     no opening weekend inflation_adjusted_opening_weekend is blank: it is the
                        box office model's target.
+    re-entry           the same movie_key opened less than a year earlier (a
+                       film coming back onto the chart): the same film with the
+                       same scores, so only its first appearance is kept. See
+                       data/prep/categories.py.
 
 Movies still in release (opened fewer than 12 weeks before they were scraped)
 are kept, with still_in_release = True. Their opening weekend, the box office
@@ -39,7 +43,16 @@ What changes (columns not listed are kept as they are, in the same order):
                  scores are kept as they are and left blank when
                  missing: they are what the model predicts, so they aren't
                  filled.
-    Budget       inflation_adjusted_production_budget, when missing, is the
+    Categories   is_re_release, is_performance, is_event and is_anime (at the
+                 end): see data/prep/categories.py. category_overrides.csv
+                 corrects single movies.
+    Budget       Budgets that can't be right are treated as missing first:
+                 a re-release's or event's (it belongs to the original film, or
+                 to a wrong TMDB match), a TMDB budget under MIN_TMDB_BUDGET
+                 (TMDB placeholders like $25), and the movies in
+                 budget_overrides.csv (blank budget = unknown; a number replaces
+                 it, in the same inflation-adjusted dollars).
+                 inflation_adjusted_production_budget, when missing, is the
                  median budget of movies from the same year and genre (see
                  "Medians" below). budget_missing (after it) is True on those
                  rows, so the model can still tell the budget was unknown,
@@ -95,6 +108,7 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import categories  # noqa: E402
 from find_nulls import empty_counts  # noqa: E402
 
 DATA_DIR = Path(__file__).resolve().parent.parent
@@ -111,6 +125,8 @@ CLEANED_PATH = data_file("movie_data_cleaned.csv")
 FINAL_PATH = data_file("final_dataset.csv")
 MIN_GROUP_SIZE = 5  # movies with a value needed before a group's median is used
 DEFAULT_LANGUAGE = "en"  # tmdb_original_language when languages is empty too
+MIN_TMDB_BUDGET = 10_000  # inflation-adjusted; smaller TMDB budgets are placeholders, treated as missing
+BUDGET_OVERRIDES_PATH = Path(__file__).resolve().parent / "budget_overrides.csv"
 UNKNOWN = "Unknown"
 # ------------------------------------------------------------------------------
 
@@ -145,7 +161,11 @@ TMDB_TO_NUMBERS_GENRE = {
 WEAK_TMDB_GENRES = {"Science Fiction", "Fantasy", "Family"}
 
 REQUIRED_COLUMNS = [
+    "movie_key",
+    "movie_name",
     "chart_date",
+    "companies",
+    "production_method",
     "inflation_adjusted_opening_weekend",
     "still_in_release",
     "tmdb_suspect_match",
@@ -252,12 +272,37 @@ def kept_rows(df: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int]]:
     no_score = df[CRITIC_SCORES].apply(pd.to_numeric, errors="coerce").isna().all(axis=1)
     suspect = df["tmdb_suspect_match"].fillna("").str.strip().str.lower() == "true"
     no_opening = pd.to_numeric(df["inflation_adjusted_opening_weekend"], errors="coerce").isna()
+    re_entry = categories.re_entries(df)
     dropped = {
         "no critic score": int(no_score.sum()),
         "suspect match": int((suspect & ~no_score).sum()),
         "no opening weekend": int((no_opening & ~suspect & ~no_score).sum()),
+        "re-entry": int((re_entry & ~no_opening & ~suspect & ~no_score).sum()),
     }
-    return df[~no_score & ~suspect & ~no_opening], dropped
+    return df[~no_score & ~suspect & ~no_opening & ~re_entry], dropped
+
+
+def budget_overrides(df: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
+    """(rows budget_overrides.csv names, the budget it gives them: NaN = unknown)."""
+    named = pd.Series(False, index=df.index)
+    value = pd.Series(float("nan"), index=df.index)
+    if not BUDGET_OVERRIDES_PATH.exists():
+        return named, value
+    overrides = pd.read_csv(BUDGET_OVERRIDES_PATH, dtype=str, keep_default_na=False, encoding="utf-8-sig")
+    dates = df["chart_date"].astype("string").str[:10]
+    names = df["movie_name"].fillna("").astype(str).str.strip()
+    unmatched = []
+    for row in overrides.itertuples(index=False):
+        match = (dates == row.chart_date.strip()) & (names == row.movie_name.strip())
+        if not match.any():
+            unmatched.append(f"{row.movie_name} ({row.chart_date})")
+            continue
+        named |= match
+        value[match] = pd.to_numeric(row.budget.replace(",", "").replace("$", ""), errors="coerce")
+    if unmatched:
+        print(f"WARNING: {len(unmatched)} row(s) in {BUDGET_OVERRIDES_PATH.name} match no movie kept: "
+              f"{', '.join(unmatched[:10])}")
+    return named, value
 
 
 def in_release(df: pd.DataFrame) -> pd.Series:
@@ -265,8 +310,8 @@ def in_release(df: pd.DataFrame) -> pd.Series:
     return df["still_in_release"].fillna("").str.strip().str.lower() == "true"
 
 
-def fill(df: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int]]:
-    """Return (filled data, how many cells each step filled)."""
+def fill(df: pd.DataFrame, flags: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int]]:
+    """Return (filled data, how many cells each step filled). flags: categories.flags for df's rows."""
     filled: dict[str, int] = {}
     settled = ~in_release(df)  # the reference for medians and critic score ranks
 
@@ -276,9 +321,20 @@ def fill(df: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int]]:
     year = df["chart_date"].astype("string").str[:4]
 
     budget = pd.to_numeric(df["inflation_adjusted_production_budget"], errors="coerce")
+    known = budget.notna()
+    rejected = {
+        "re-release or event": known & (flags["is_re_release"] | flags["is_event"]),
+        f"TMDB under ${MIN_TMDB_BUDGET:,}": known & (df["budget_source"] == "tmdb") & (budget < MIN_TMDB_BUDGET),
+    }
+    overridden, override_value = budget_overrides(df)
+    rejected["budget_overrides.csv"] = overridden
+    for reason, rows in rejected.items():
+        filled[f"budget rejected: {reason}"] = int(rows.sum())
+        budget = budget.mask(rows)
+    budget = budget.fillna(override_value.where(overridden))
     budget_missing = budget.isna()
     budget = budget.fillna(group_median(budget, [[year, genre], [genre]], settled)).round().astype("Int64")
-    budget_source = df["budget_source"].mask(budget_missing, "median")
+    budget_source = df["budget_source"].mask(overridden & ~budget_missing, "override").mask(budget_missing, "median")
     filled["budget (median)"] = int(budget_missing.sum())
 
     runtime = pd.to_numeric(df["running_time"], errors="coerce")
@@ -323,6 +379,8 @@ def fill(df: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int]]:
         if name in DROPPED_COLUMNS:
             continue
         columns.update(replacements.get(name, {name: df[name]}))
+    for flag in categories.FLAGS:
+        columns[flag] = flags[flag].astype(bool)
     return pd.DataFrame(columns, index=df.index), filled
 
 
@@ -345,6 +403,7 @@ def print_summary(raw: pd.DataFrame, result: pd.DataFrame, dropped: dict[str, in
     print("\ncritical_score_count (how many of imdb_rating, metascore, rotten_tomatoes):",
           {int(k): int(v) for k, v in result["critical_score_count"].value_counts().sort_index().items()})
     print("genre_source:", result["genre_source"].value_counts().to_dict())
+    print("Category flags:", {flag: int(result[flag].sum()) for flag in categories.FLAGS})
 
     # String columns so empty_counts can check them for blanks and [] the same way find_nulls.py does.
     counts = empty_counts(result.astype("string"))
@@ -366,8 +425,9 @@ def main() -> int:
     if missing:
         sys.exit(f"{CLEANED_PATH.name} has no {', '.join(missing)} column(s).")
 
+    flags = categories.flags(raw)  # on every row, so a re-release sees appearances dropped below
     kept, dropped = kept_rows(raw)
-    result, filled = fill(kept)
+    result, filled = fill(kept, flags.loc[kept.index])
     FINAL_PATH.parent.mkdir(parents=True, exist_ok=True)
     result.to_csv(FINAL_PATH, index=False, encoding="utf-8")  # replaces any earlier output
     print(f"Wrote {FINAL_PATH}\n")

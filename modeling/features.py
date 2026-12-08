@@ -105,7 +105,8 @@ NUMERIC_COLUMNS = [
     "num_countries",
     "num_languages",
 ]
-BINARY_COLUMNS = ["budget_missing", "is_franchise", "is_us", "is_uk", "has_non_english"]
+CATEGORY_FLAGS = ["is_re_release", "is_performance", "is_event", "is_anime"]  # data/prep/categories.py
+BINARY_COLUMNS = ["budget_missing", "is_franchise", "is_us", "is_uk", "has_non_english", *CATEGORY_FLAGS]
 CATEGORICAL_COLUMNS = [
     "rating",
     "genre",
@@ -128,6 +129,7 @@ DERIVED_COLUMNS = {
     "is_us": "1 if countries has United States",
     "is_uk": "1 if countries has United Kingdom",
     "has_non_english": "1 if languages has any code but en",
+    **{flag: "True/False -> 1/0 (categories.py)" for flag in CATEGORY_FLAGS},
 }
 UNKNOWN = "Unknown"  # make_final_dataset.py's fill for a missing category
 
@@ -158,9 +160,10 @@ def json_items(cell) -> list:
 def load_dataset(path: Path, report: bool = False) -> pd.DataFrame:
     """final_dataset.csv with list columns as Python lists, sorted by chart_date."""
     df = pd.read_csv(path, encoding="utf-8-sig")
-    missing = [c for c in ["chart_date", *TARGETS.values(), *JSON_LIST_COLUMNS] if c not in df.columns]
+    missing = [c for c in ["chart_date", *TARGETS.values(), *JSON_LIST_COLUMNS, *CATEGORY_FLAGS]
+               if c not in df.columns]
     if missing:
-        raise SystemExit(f"{path.name} has no {', '.join(missing)} column(s).")
+        raise SystemExit(f"{path.name} has no {', '.join(missing)} column(s). Rerun data/prep/make_final_dataset.py.")
     unreadable = {}
     for name in JSON_LIST_COLUMNS:
         unreadable[name] = int((df[name].notna() & df[name].map(lambda cell: not str(cell).startswith("["))).sum())
@@ -274,6 +277,8 @@ def add_derived(df: pd.DataFrame) -> pd.DataFrame:
     out["is_uk"] = out["countries"].map(lambda c: "United Kingdom" in c).astype(int)
     out["num_languages"] = out["languages"].map(len)
     out["has_non_english"] = out["languages"].map(lambda langs: any(lang != "en" for lang in langs)).astype(int)
+    for flag in CATEGORY_FLAGS:
+        out[flag] = out[flag].astype(str).str.lower().eq("true").astype(int)
     return out[FEATURE_COLUMNS]
 
 
@@ -411,27 +416,56 @@ def native_category_encoder() -> Pipeline:
     ])
 
 
-# Output column positions of the native categories in make_preprocessor(native_categories=True):
-# the numeric and 0/1 columns come first, then the categories, then the lists.
-NATIVE_CATEGORY_POSITIONS = list(range(len(NUMERIC_COLUMNS + BINARY_COLUMNS),
-                                       len(NUMERIC_COLUMNS + BINARY_COLUMNS + CATEGORICAL_COLUMNS)))
+BUDGET = "inflation_adjusted_production_budget"
 
 
-def make_preprocessor(native_categories: bool = False) -> ColumnTransformer:
-    """Encoders for add_derived's output. Categories: one-hot, rare ones share an
-    "infrequent" column and Unknown is all zeros; or with native_categories, one
-    integer-code column each (positions NATIVE_CATEGORY_POSITIONS), Unknown
-    missing. Lists: multi-hot, items below MIN_LIST_ITEM_COUNT are left out."""
-    if native_categories:
-        categories = [("categories", native_category_encoder(), CATEGORICAL_COLUMNS)]
-    else:
-        categories = [(name, KnownOneHotEncoder(), [name]) for name in CATEGORICAL_COLUMNS]
-    transformers = [
-        ("numeric", "passthrough", NUMERIC_COLUMNS + BINARY_COLUMNS),
-        *categories,
-        *[(name, MultiHotEncoder(max_items=limit), [name]) for name, limit in LIST_COLUMNS.items()],
-    ]
+def blank_assumed_budget(X: pd.DataFrame) -> pd.DataFrame:
+    """[budget, budget_missing] -> the same, with the budget blank (NaN) where it
+    was filled with a median, so gradient boosting treats it as unknown."""
+    X = X.copy()
+    X[BUDGET] = X[BUDGET].astype(float).mask(X["budget_missing"].astype(float) == 1)
+    return X
+
+
+def kept(columns: list[str], exclude) -> list[str]:
+    return [c for c in columns if c not in set(exclude or ())]
+
+
+def native_category_positions(exclude=()) -> list[int]:
+    """Output column positions of the native categories in make_preprocessor(True, exclude):
+    the numeric and 0/1 columns come first, then the categories, then the lists."""
+    start = len(kept(NUMERIC_COLUMNS + BINARY_COLUMNS, exclude))
+    return list(range(start, start + len(kept(CATEGORICAL_COLUMNS, exclude))))
+
+
+def make_preprocessor(native_categories: bool = False, exclude=()) -> ColumnTransformer:
+    """Encoders for add_derived's output, leaving out the columns in exclude.
+    Categories: one-hot, rare ones share an "infrequent" column and Unknown is
+    all zeros; or with native_categories, one integer-code column each
+    (positions native_category_positions), Unknown missing. With
+    native_categories, median-filled budgets are also blank (missing).
+    Lists: multi-hot, items below MIN_LIST_ITEM_COUNT are left out."""
+    numeric = kept(NUMERIC_COLUMNS + BINARY_COLUMNS, exclude)
+    categorical = kept(CATEGORICAL_COLUMNS, exclude)
+    transformers = []
+    if native_categories and BUDGET in numeric and "budget_missing" in numeric:
+        transformers.append(("budget", FunctionTransformer(blank_assumed_budget, feature_names_out="one-to-one"),
+                             [BUDGET, "budget_missing"]))
+        numeric = [c for c in numeric if c not in (BUDGET, "budget_missing")]
+    if numeric:
+        transformers.append(("numeric", "passthrough", numeric))
+    if native_categories and categorical:
+        transformers.append(("categories", native_category_encoder(), categorical))
+    elif categorical:
+        transformers += [(name, KnownOneHotEncoder(), [name]) for name in categorical]
+    transformers += [(name, MultiHotEncoder(max_items=limit), [name])
+                     for name, limit in LIST_COLUMNS.items() if name in kept(list(LIST_COLUMNS), exclude)]
     return ColumnTransformer(transformers, verbose_feature_names_out=False)
+
+
+def used_columns(preprocessor: ColumnTransformer) -> list[str]:
+    """The add_derived columns a (fitted or not) make_preprocessor() reads."""
+    return [c for _, _, columns in preprocessor.transformers for c in columns]
 
 
 def short_list(values, limit: int = 6) -> str:
@@ -442,8 +476,13 @@ def short_list(values, limit: int = 6) -> str:
 def describe_preprocessor(preprocessor: ColumnTransformer) -> None:
     """Print the columns a fitted make_preprocessor() makes and where they come from."""
     heading("5. Encoded columns (fitted on all training movies)")
-    passthrough = NUMERIC_COLUMNS + BINARY_COLUMNS
-    print(f"Numeric and 0/1: {len(passthrough)} columns, passed through unchanged")
+    used = used_columns(preprocessor)
+    left_out = [c for c in FEATURE_COLUMNS if c not in used]
+    if left_out:
+        print(f"Left out (EXCLUDE_COLUMNS): {', '.join(left_out)}")
+    passthrough = [c for c in NUMERIC_COLUMNS + BINARY_COLUMNS if c in used]
+    blanked = " (median-filled budgets blank)" if "budget" in preprocessor.named_transformers_ else ""
+    print(f"Numeric and 0/1: {len(passthrough)} columns, passed through unchanged{blanked}")
 
     if "categories" in preprocessor.named_transformers_:
         describe_native_categories(preprocessor.named_transformers_["categories"])
@@ -453,6 +492,8 @@ def describe_preprocessor(preprocessor: ColumnTransformer) -> None:
     print(f"\nMulti-hot (an item needs {MIN_LIST_ITEM_COUNT}+ training movies, and only the most common are kept "
           f"up to the limit in LIST_COLUMNS; the rest are left out):")
     for name, limit in LIST_COLUMNS.items():
+        if name not in preprocessor.named_transformers_:
+            continue
         encoder = preprocessor.named_transformers_[name]
         cap = "no limit" if limit is None else f"limit {limit}"
         items = short_list(encoder.items_) if encoder.items_ else "(none common enough)"
@@ -462,10 +503,11 @@ def describe_preprocessor(preprocessor: ColumnTransformer) -> None:
 
 def describe_native_categories(encoder: Pipeline) -> None:
     codes = encoder.named_steps["codes"]
+    names = list(codes.feature_names_in_)
     print(f"\nNative categories, one integer-code column each (a category needs {MIN_CATEGORY_COUNT}+ training "
           f"movies for its own code; rarer ones share one; {UNKNOWN} and ones first seen in new data are missing):")
-    rare_lists = getattr(codes, "infrequent_categories_", [None] * len(CATEGORICAL_COLUMNS))
-    for name, categories, rare in zip(CATEGORICAL_COLUMNS, codes.categories_, rare_lists):
+    rare_lists = getattr(codes, "infrequent_categories_", [None] * len(names))
+    for name, categories, rare in zip(names, codes.categories_, rare_lists):
         rare = [] if rare is None else list(rare)
         kept = [c for c in categories if not pd.isna(c) and c not in set(rare)]
         print(f"  {name:24} {len(kept) + bool(rare):>3} codes: {short_list(kept)}")
@@ -478,6 +520,8 @@ def describe_one_hot(preprocessor: ColumnTransformer) -> None:
           f"and ones first seen in new data share <column>_infrequent_sklearn; {UNKNOWN} gets no column and is "
           f"0 in all of them):")
     for name in CATEGORICAL_COLUMNS:
+        if name not in preprocessor.named_transformers_:
+            continue
         encoder = preprocessor.named_transformers_[name]
         unknown = f"  {'':24}     {encoder.n_unknown_:,} {UNKNOWN} movie(s) encoded as all zeros"
         if encoder.encoder_ is None:

@@ -39,14 +39,16 @@ from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from features import (HOLDOUT_START, TARGETS, add_derived, dataset_path, describe_features,  # noqa: E402
                       describe_preprocessor, heading, holdout_split, load_dataset, weekend_folds)
-from training import (OUTPUT_DIR, describe_importances, describe_model, log_result, out_of_fold,  # noqa: E402
+from training import (OUTPUT_DIR, describe_importances, describe_model, last_fold_rmse, log_result,  # noqa: E402
+                      out_of_fold,
                       print_week_ranking, report_tuning, save_outputs, tune, week_ranking)
 
 # --- Settings: edit these before a run ---------------------------------------
 IS_SAMPLE_RUN = False  # True: use data/sample_data/sample_final_dataset.csv instead of data/final_dataset.csv
 DATASET_PATH = dataset_path(IS_SAMPLE_RUN)
 MODEL = "hgb"  # "tree" (gen 1) or "hgb" (gen 2)
-RUN_NOTE = "step 1 baseline: gradient boosting"  # what changed in this run, for modeling/results/cv_scores.csv
+EXCLUDE_COLUMNS = []  # input columns (features.FEATURE_COLUMNS) to leave out, e.g. ["subgenre"]
+RUN_NOTE = "step 2: data fixes + category flags"  # what changed in this run, for modeling/results/cv_scores.csv
 SCORE_HOLDOUT = False  # True only for the final run (see .kiro/steering/holdout.md)
 CV_SPLITS = 5  # time-ordered folds; keep the same in box_office_model.py for evaluate.py
 RANDOM_STATE = 42
@@ -109,7 +111,7 @@ def main() -> int:
           f"on the next block.")
     train_y = train[TARGET]
     folds = weekend_folds(train["chart_date"], CV_SPLITS)
-    search = tune(MODEL, grid, train_X, train_y, folds, RANDOM_STATE)
+    search = tune(MODEL, grid, train_X, train_y, folds, RANDOM_STATE, EXCLUDE_COLUMNS)
     report_tuning(search, folds, train["chart_date"])
     describe_preprocessor(search.best_estimator_.named_steps["features"])
 
@@ -154,6 +156,7 @@ def main() -> int:
             "holdout_start": HOLDOUT_START, "train_movies": len(train), "folds": CV_SPLITS,
             "cv_rmse": round(-search.cv_results_["mean_test_rmse"][best], 4),
             "cv_rmse_std": round(search.cv_results_["std_test_rmse"][best], 4),
+            "cv_rmse_last_fold": round(last_fold_rmse(search, folds), 4), "excluded": "|".join(EXCLUDE_COLUMNS),
             "cv_r2": round(search.cv_results_["mean_test_r2"][best], 4),
             "oof_within_points": round(cv_scores["within"], 3),
             "oof_week_spearman": round(ranking["week_spearman"], 3), "oof_week_top1": round(ranking["week_top1"], 3),

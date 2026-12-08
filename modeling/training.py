@@ -42,7 +42,7 @@ from sklearn.model_selection import GridSearchCV
 from sklearn.pipeline import Pipeline
 from sklearn.tree import DecisionTreeRegressor
 
-from features import NATIVE_CATEGORY_POSITIONS, describe_folds, make_preprocessor
+from features import describe_folds, make_preprocessor, native_category_positions, used_columns
 
 RESULTS_DIR = Path(__file__).resolve().parent / "results"  # committed: the record of every real run
 OUTPUT_DIR = Path(__file__).resolve().parent / "output"  # not committed: models and predictions
@@ -50,13 +50,13 @@ IMPORTANCE_REPEATS = 5  # shuffles per column in describe_importances
 MIN_WEEK_MOVIES = 3  # week_ranking skips smaller weeks, as evaluate.py does (it books 2)
 
 
-def _tree(random_state: int):
+def _tree(random_state: int, exclude=()):
     return DecisionTreeRegressor(random_state=random_state)
 
 
-def _hgb(random_state: int):
-    return HistGradientBoostingRegressor(categorical_features=NATIVE_CATEGORY_POSITIONS, early_stopping=False,
-                                         random_state=random_state)
+def _hgb(random_state: int, exclude=()):
+    return HistGradientBoostingRegressor(categorical_features=native_category_positions(exclude) or None,
+                                         early_stopping=False, random_state=random_state)
 
 
 # name -> (estimator factory, whether it takes native categories)
@@ -66,18 +66,20 @@ MODELS = {
 }
 
 
-def make_pipeline(model: str, random_state: int) -> Pipeline:
+def make_pipeline(model: str, random_state: int, exclude=()) -> Pipeline:
     if model not in MODELS:
         raise SystemExit(f"MODEL must be one of {', '.join(MODELS)}, not {model!r}.")
     estimator, native = MODELS[model]
-    return Pipeline([("features", make_preprocessor(native_categories=native)), ("model", estimator(random_state))])
+    return Pipeline([("features", make_preprocessor(native_categories=native, exclude=exclude)),
+                     ("model", estimator(random_state, exclude))])
 
 
-def tune(model: str, grid: dict, X: pd.DataFrame, y: pd.Series, folds: list, random_state: int) -> GridSearchCV:
+def tune(model: str, grid: dict, X: pd.DataFrame, y: pd.Series, folds: list, random_state: int,
+         exclude=()) -> GridSearchCV:
     """Grid search over grid (keys "model__<setting>") on the given folds, refit
-    on all of X with the lowest mean RMSE."""
+    on all of X with the lowest mean RMSE. Columns in exclude aren't used."""
     search = GridSearchCV(
-        make_pipeline(model, random_state),
+        make_pipeline(model, random_state, exclude),
         grid,
         cv=folds,
         scoring={"rmse": "neg_root_mean_squared_error", "r2": "r2"},
@@ -150,6 +152,7 @@ def describe_importances(last_fold_model: Pipeline, X: pd.DataFrame, y: pd.Serie
                          top: int, random_state: int) -> None:
     """Permutation importance of each input column on the last fold's scoring part."""
     score_rows = folds[-1][1]
+    X = X[used_columns(last_fold_model.named_steps["features"])]  # excluded columns aren't shuffled
     result = permutation_importance(last_fold_model, X.iloc[score_rows], y.iloc[score_rows],
                                     scoring="neg_root_mean_squared_error", n_repeats=IMPORTANCE_REPEATS,
                                     random_state=random_state, n_jobs=1)
@@ -159,6 +162,11 @@ def describe_importances(last_fold_model: Pipeline, X: pd.DataFrame, y: pd.Serie
           f"the column is shuffled, mean ± std of {IMPORTANCE_REPEATS} shuffles; near 0 or below = not used):")
     for name, row in importances.head(top).iterrows():
         print(f"  {name:38} {row['mean']:+.4f} ± {row['std']:.4f}")
+
+
+def last_fold_rmse(search: GridSearchCV, folds: list) -> float:
+    """RMSE of the best settings on the last (most recent) fold."""
+    return float(-search.cv_results_[f"split{len(folds) - 1}_test_rmse"][search.best_index_])
 
 
 def report_tuning(search: GridSearchCV, folds: list, dates: pd.Series, unit: str = "") -> None:

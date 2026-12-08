@@ -11,21 +11,10 @@ Checks:
                         blank far more often in older years teaches the model
                         "blank = old, small film", which doesn't hold for
                         recent films.
-    2. Movie category   movies each candidate rule flags, as a new release
-                        would be anything not flagged:
-                            re_release   the year in movie_key is
-                                         RE_RELEASE_YEARS or more before the
-                                         chart year
-                            performance  genre Concert/Performance, or TMDB
-                                         genres Music + Documentary
-                            event        an EVENT_COMPANIES company, an
-                                         EVENT_TITLE_PATTERN in the name, or
-                                         source Compilation
-                            anime_tv     source Based on TV and original
-                                         language ja (often TV-series
-                                         compilations shown as events)
-                        A movie can match several rules. Counts per rule
-                        and per era, with examples.
+    2. Movie category   the is_re_release, is_performance, is_event and is_anime
+                        flags make_final_dataset.py set (rules in
+                        data/prep/categories.py), per era, with examples and
+                        what matched.
     3. Budgets          budgets that may be wrong:
                             foreign_tmdb  from TMDB (The Numbers had none) for
                                           a movie not originally in English:
@@ -51,6 +40,9 @@ from pathlib import Path
 
 import pandas as pd
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import categories  # noqa: E402
+
 DATA_DIR = Path(__file__).resolve().parent.parent
 
 
@@ -64,11 +56,6 @@ IS_SAMPLE_RUN = False  # True: read the sample file (data/sample_data/sample_<na
 FINAL_PATH = data_file("final_dataset.csv")
 CATEGORY_REVIEW_PATH = data_file("category_review.csv")
 BUDGET_REVIEW_PATH = data_file("budget_review.csv")
-RE_RELEASE_YEARS = 2  # movie_key year this many years or more before the chart year: re-release candidate
-EVENT_COMPANIES = ["Fathom", "Trafalgar", "National Theatre", "Metropolitan Opera", "Met Opera", "CinemaLive",
-                   "Cinema Live", "Piece of Magic", "Kinetic Content", "Abramorama", "Screenvision"]
-EVENT_TITLE_PATTERN = (r"\b(anniversary|encore|fan event|fan screening|double feature|marathon|live from|"
-                       r"in concert|oscar[- ]nominated|oscar shorts|special edition|remaster(ed)?|re-?release)\b")
 BIG_BUDGET = 50_000_000  # inflation-adjusted dollars
 NARROW_THEATERS = 600  # The Numbers' usual line for a wide release
 EXAMPLES = 12  # names printed per rule
@@ -109,55 +96,36 @@ def blanks_by_year(df: pd.DataFrame) -> None:
     print(by_year[shown].to_string())
 
 
-def category_flags(df: pd.DataFrame) -> pd.DataFrame:
-    key_year = pd.to_numeric(df["movie_key"].str.extract(r"\((\d{4})", expand=False), errors="coerce")
-    genres = df["genres"].map(items)
-    companies = df["companies"].map(items)
-    company_pattern = re.compile("|".join(re.escape(c) for c in EVENT_COMPANIES), re.IGNORECASE)
-    event_company = companies.map(lambda names: next((n for n in names if company_pattern.search(n)), ""))
-    title_match = df["movie_name"].fillna("").str.extract(f"({EVENT_TITLE_PATTERN})", flags=re.IGNORECASE)[0]
-    flags = pd.DataFrame({
-        "re_release": key_year <= df["year"] - RE_RELEASE_YEARS,
-        "performance": (df["genre"] == "Concert/Performance") | genres.map(lambda g: "Music" in g and "Documentary" in g),
-        "event": (event_company != "") | title_match.notna() | (df["source"] == "Compilation"),
-        "anime_tv": (df["source"] == "Based on TV") & (df["tmdb_original_language"] == "ja"),
-    }, index=df.index)
-    reasons = pd.Series("", index=df.index)
-    reasons = reasons.mask(key_year <= df["year"] - RE_RELEASE_YEARS,
-                           "key year " + key_year.astype("Int64").astype(str) + "; ")
-    reasons += ("company " + event_company + "; ").where(event_company != "", "")
-    reasons += ("title '" + title_match.fillna("") + "'; ").where(title_match.notna(), "")
-    flags["why"] = reasons.str.rstrip("; ")
-    return flags
-
-
 def movie_categories(df: pd.DataFrame) -> None:
-    heading("2. Movie category candidates")
-    flags = category_flags(df)
-    rules = ["re_release", "performance", "event", "anime_tv"]
+    heading("2. Movie category flags (data/prep/categories.py)")
+    if not all(flag in df.columns for flag in categories.FLAGS):
+        print("final_dataset.csv has no category flags yet. Rerun data/prep/make_final_dataset.py.")
+        return
+    flags = df[categories.FLAGS].astype(str).apply(lambda c: c.str.lower().eq("true"))
+    why = categories.flags(df)["why"]
     eras = df["year"].map(era)
-    counts = flags[rules].groupby(eras).sum()
+    counts = flags.groupby(eras).sum()
     counts.insert(0, "movies", df.groupby(eras).size())
-    print(f"Movies each rule flags, by era (a movie can match several; {int(flags[rules].any(axis=1).sum()):,} "
-          f"of {len(df):,} match at least one):")
+    print(f"Movies with each flag, by era (a movie can have several; {int(flags.any(axis=1).sum()):,} "
+          f"of {len(df):,} have at least one):")
     print(counts.to_string())
-    for rule in rules:
-        hit = df[flags[rule]]
+    for flag in categories.FLAGS:
+        hit = df[flags[flag]]
         if hit.empty:
             continue
         sample = hit.sample(min(EXAMPLES, len(hit)), random_state=0).sort_values("chart_date")
-        print(f"\n{rule} ({len(hit):,}), examples:")
+        print(f"\n{flag} ({len(hit):,}), examples:")
         for index, row in sample.iterrows():
-            why = f" [{flags.at[index, 'why']}]" if flags.at[index, "why"] else ""
+            reason = f" [{why[index]}]" if why[index] else ""
             print(f"  {row['chart_date']:%Y-%m-%d}  {row['movie_name']}  ({row['genre']}; {row['source']}; "
-                  f"{row['running_time']} min; {row['opening_theaters']} theaters){why}")
-
-    flagged = flags[rules].any(axis=1)
+                  f"{row['running_time']} min; {row['opening_theaters']} theaters){reason}")
+    flagged = flags.any(axis=1)
     out = df.loc[flagged, ["movie_key", "chart_date", "movie_name", "genre", "source", "running_time",
-                           "opening_theaters", "tmdb_original_language"]].join(flags[flagged])
+                           "opening_theaters", "tmdb_original_language"]].join(flags[flagged]).assign(why=why[flagged])
     out["chart_date"] = out["chart_date"].dt.date
     out.to_csv(CATEGORY_REVIEW_PATH, index=False, encoding="utf-8")
-    print(f"\nWrote every flagged movie to {CATEGORY_REVIEW_PATH}")
+    print(f"\nWrote every flagged movie to {CATEGORY_REVIEW_PATH}. Fix single movies in "
+          f"{categories.OVERRIDES_PATH.name}.")
 
 
 def budgets(df: pd.DataFrame) -> None:
