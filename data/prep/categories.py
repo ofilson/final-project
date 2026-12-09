@@ -14,8 +14,8 @@ is an ordinary new release):
     is_event        an event screening: an EVENT_COMPANIES company, an
                     EVENT_TITLE_PATTERN in the name, or a compilation of mixed
                     genres (Oscar shorts, cat video festivals).
-    is_anime        Japanese animation (original language ja and an animated
-                    production method). Not a category of release, but the
+    is_anime        Japanese animation (original language ja and an
+                    ANIMATED_METHODS production method). Not a category of release, but the
                     fan-driven releases the critic score target struggles with.
 
 Re-entries: the same movie_key opening again less than RE_ENTRY_DAYS after an
@@ -38,12 +38,16 @@ OVERRIDES_PATH = Path(__file__).resolve().parent / "category_overrides.csv"
 
 RE_RELEASE_YEARS = 5  # 2-4 years off are mostly late US releases of foreign films, or a production year in the key
 RE_ENTRY_DAYS = 365  # same movie_key sooner than this: a re-entry (dropped); later: a re-release
-EVENT_COMPANIES = ["Fathom", "Trafalgar", "National Theatre", "Metropolitan Opera", "Met Opera", "CinemaLive",
-                   "Cinema Live", "Piece of Magic"]
+# Not "National Theatre": TMDB lists it on feature films made from its plays (The History Boys).
+EVENT_COMPANIES = ["Fathom", "Trafalgar", "Metropolitan Opera", "Met Opera", "CinemaLive", "Cinema Live",
+                   "Piece of Magic"]
 EVENT_TITLE_PATTERN = (r"\b(\d+(st|nd|rd|th) anniversary|fan event|double feature|marathon|live from|encore|"
-                       r"oscar[- ]nominated|oscar shorts|academy award nominated short|re-?release|remastered)\b")
+                       r"oscar[- ]nominated|oscar shorts|academy award nominated short|re-?release|remastered|"
+                       r"national theatre live|nt live|live in hd|live viewing)\b")
 CONCERT_TITLE_PATTERN = r"\b(?:live|concert|tour|experience|release party|in performance)\b"
 MIXED_GENRES = {"Multiple Genres", "Reality"}  # with source Compilation: an event, not an anthology film
+# Not "Animation/Live Action": live action with CGI (Shin Godzilla).
+ANIMATED_METHODS = {"Digital Animation", "Hand Animation", "Stop-Motion Animation", "Rotoscoping"}
 FLAGS = ["is_re_release", "is_performance", "is_event", "is_anime"]
 
 
@@ -95,8 +99,7 @@ def flags(df: pd.DataFrame) -> pd.DataFrame:
         "is_performance": (df["genre"] == "Concert/Performance") | (music_doc & concert_title),
         "is_event": (event_company != "") | event_title.notna()
                     | ((df["source"] == "Compilation") & df["genre"].isin(MIXED_GENRES)),
-        "is_anime": (df["tmdb_original_language"] == "ja")
-                    & df["production_method"].fillna("").str.contains("Animation", case=False),
+        "is_anime": (df["tmdb_original_language"] == "ja") & df["production_method"].isin(ANIMATED_METHODS),
     }, index=df.index)
 
     why = pd.Series("", index=df.index)
