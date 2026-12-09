@@ -38,7 +38,8 @@ in a row, which means the page layout changed.
 Pages that moved: The Numbers gave some movies new addresses after box_office.csv
 was made ("Frequency" is now "Frequency-(2000)"), so the saved address gives a
 404. For those the script looks up the address the weekend charts use for the
-same movie (data/prep/chart_keys.py) and tries that. With RETRY_NOT_FOUND on, a
+same movie (data/prep/chart_keys.py) and tries that. A few movies can't be matched
+that way; data/prep/key_overrides.csv gives their address by hand. With RETRY_NOT_FOUND on, a
 rerun also visits the rows saved earlier as not found (page_found False) again and
 replaces them.
 
@@ -59,7 +60,7 @@ from bs4 import BeautifulSoup
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "prep"))
 import get_box_office as box  # noqa: E402  (the label matching and page settings live there)
-from chart_keys import load_weekend_keys, resolve_key  # noqa: E402
+from chart_keys import load_overrides, load_weekend_keys, resolve_key  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -135,6 +136,7 @@ class ChartAddresses:
     def __init__(self, path: Path):
         self.path = path
         self.weekend_keys = None
+        self.overrides = load_overrides()
 
     def url_for(self, key: str, chart_date: str) -> str | None:
         """The page address from the charts, or None if there is none or it is the saved one."""
@@ -142,7 +144,7 @@ class ChartAddresses:
             if not self.path.exists():
                 logger.warning("%s not found, so moved pages can't be looked up. Run get_weekend_charts.py.", self.path)
             self.weekend_keys = load_weekend_keys(self.path) if self.path.exists() else {}
-        chart_key = resolve_key(key, chart_date, self.weekend_keys)
+        chart_key = resolve_key(key, chart_date, self.weekend_keys, self.overrides)
         return f"{box.SITE_URL}/movie/{chart_key}" if chart_key and chart_key != key else None
 
 

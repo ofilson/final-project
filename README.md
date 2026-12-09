@@ -61,7 +61,8 @@ Notes on the steps:
   page per movie (about a second each; 6,600 movies take around 2 hours). Run it after step 2; rerun it later to
   pick up movies added since. Can be stopped and rerun. Some movies have a new address on the site
   since step 1 ("Frequency" is now "Frequency-(2000)"); the script finds those through `weekend_charts.csv`, and a rerun
-  tries pages saved as not found (`page_found` False) again.
+  tries pages saved as not found (`page_found` False) again. Movies it can't match go in
+  `data/prep/key_overrides.csv` (movie_key, chart_date and the key the site uses now); steps 2b and 2c read it.
 - **2c.** Finds each movie's wide weekend (the first weekend with 600+ theaters within 12 weeks) and booking
   weekend, its biggest weekend, whether it opened limited, and its distributor. Rebuilt on every run; the
   report shows where the theaters rule and the release-type rule disagree. Movies whose key changed on the

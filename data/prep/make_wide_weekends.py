@@ -30,7 +30,8 @@ Chart keys: The Numbers changed some movie addresses after box_office.csv was
 made ("Frequency" is now "Frequency-(2000)"), so a movie_key can differ from the
 key its rows have in weekend_charts.csv. When a movie isn't on the chart as it
 is, it is matched to the chart key with the same title part on that weekend
-(data/prep/chart_keys.py), and chart_key says which key was used. movie_key
+(data/prep/chart_keys.py; key_overrides.csv covers the few that can't be matched
+that way), and chart_key says which key was used. movie_key
 stays as it is.
 
 Columns:
@@ -74,7 +75,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from chart_keys import load_weekend_keys, resolve_key  # noqa: E402
+from chart_keys import load_overrides, load_weekend_keys, resolve_key  # noqa: E402
 
 DATA_DIR = Path(__file__).resolve().parent.parent
 
@@ -273,6 +274,7 @@ def main() -> None:
     movies = load_movies(MOVIE_DATA_PATH)
     charts, latest = load_charts(CHARTS_PATH)
     weekend_keys = load_weekend_keys(CHARTS_PATH)
+    key_overrides = load_overrides()
     release_info = load_release_info(RELEASE_INFO_PATH)
 
     rows, unparsed, type_counts = [], [], Counter()
@@ -286,7 +288,7 @@ def main() -> None:
         weekends = charts.get(chart_key, {})
         if date.fromisoformat(movie["chart_date"]) not in weekends:
             # not on the chart as it is: use the key the chart has for this movie, if there is one
-            chart_key = resolve_key(movie["movie_key"], movie["chart_date"], weekend_keys) or ""
+            chart_key = resolve_key(movie["movie_key"], movie["chart_date"], weekend_keys, key_overrides) or ""
             weekends = charts.get(chart_key, {})
         row = analyze(movie, weekends, entries, latest)
         row["chart_key"] = chart_key

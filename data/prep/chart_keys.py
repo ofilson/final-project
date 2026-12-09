@@ -11,6 +11,12 @@ any "-(...)" ending. It is only a match if exactly one film on that weekend's
 chart has that title part (or the movie_key is on the chart as it is), so it never
 guesses between two films with the same title.
 
+Some movies can't be matched that way (The Numbers retitled one, or the chart still
+links to an address that no longer exists). OVERRIDES_PATH (key_overrides.csv,
+committed, edit by hand) gives the key for one movie_key + chart_date. The key is the
+movie's address on the site now: the scripts use it for the page, and for the movie's
+rows in weekend_charts.csv when the movie_key isn't on that chart as it is.
+
 Used by data/import/get_release_info.py and data/prep/make_wide_weekends.py.
 """
 
@@ -20,6 +26,16 @@ from collections import defaultdict
 from pathlib import Path
 
 ENDING = re.compile(r"-\([^)]*\)$")
+OVERRIDES_PATH = Path(__file__).resolve().parent / "key_overrides.csv"
+
+
+def load_overrides(path: Path = OVERRIDES_PATH) -> dict[tuple[str, str], str]:
+    """(movie_key, chart_date) -> the key to use instead, from key_overrides.csv."""
+    if not path.exists():
+        return {}
+    with path.open(newline="", encoding="utf-8-sig") as f:
+        return {(row["movie_key"].strip(), row["chart_date"].strip()): row["key"].strip()
+                for row in csv.DictReader(f) if (row.get("key") or "").strip()}
 
 
 def title_part(movie_key: str) -> str:
@@ -38,8 +54,15 @@ def load_weekend_keys(path: Path) -> dict[str, dict[str, list[str]]]:
     return keys
 
 
-def resolve_key(movie_key: str, chart_date: str, weekend_keys: dict[str, dict[str, list[str]]]) -> str | None:
-    """The chart's key for this movie on that weekend, or None if there isn't exactly one."""
+def resolve_key(movie_key: str, chart_date: str, weekend_keys: dict[str, dict[str, list[str]]],
+                overrides: dict[tuple[str, str], str] | None = None) -> str | None:
+    """The movie's current key on that weekend, or None if there isn't exactly one.
+
+    An override for this movie_key + chart_date wins; otherwise it is the chart key
+    with the same title part.
+    """
+    if overrides and (movie_key, chart_date) in overrides:
+        return overrides[(movie_key, chart_date)]
     candidates = weekend_keys.get(chart_date, {}).get(title_part(movie_key), [])
     if movie_key in candidates:
         return movie_key
