@@ -59,10 +59,13 @@ Notes on the steps:
   Between runs, review `skipped.csv` (see the script's docstring).
 - **2b.** Saves each movie's Domestic Releases lines (dates, release types, distributors) from its page, one
   page per movie (about a second each; 6,600 movies take around 2 hours). Run it after step 2; rerun it later to
-  pick up movies added since. Can be stopped and rerun.
+  pick up movies added since. Can be stopped and rerun. Some movies have a new address on the site
+  since step 1 ("Frequency" is now "Frequency-(2000)"); the script finds those through `weekend_charts.csv`, and a rerun
+  tries pages saved as not found (`page_found` False) again.
 - **2c.** Finds each movie's wide weekend (the first weekend with 600+ theaters within 12 weeks) and booking
   weekend, its biggest weekend, whether it opened limited, and its distributor. Rebuilt on every run; the
-  report shows where the theaters rule and the release-type rule disagree. Nothing reads its output yet.
+  report shows where the theaters rule and the release-type rule disagree. Movies whose key changed on the
+  site are matched to their chart rows by title (`chart_key` column). Nothing reads its output yet.
 - **5.** Lists the movies step 4 flagged as possible wrong matches. Fill in the fixes, rerun this
   script, then rerun step 4.
 - **7.** `MODEL` picks `"hgb"` (gradient boosting, gen 2) or `"tree"` (the gen 1 decision tree). The box

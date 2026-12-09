@@ -26,8 +26,16 @@ Release lines:
     the first Friday on or after the date minus 2 days, so Sunday 3/17/24 is the
     weekend of 3/15/24 and Wednesday 11/27/13 is the weekend of 11/29/13.
 
+Chart keys: The Numbers changed some movie addresses after box_office.csv was
+made ("Frequency" is now "Frequency-(2000)"), so a movie_key can differ from the
+key its rows have in weekend_charts.csv. When a movie isn't on the chart as it
+is, it is matched to the chart key with the same title part on that weekend
+(data/prep/chart_keys.py), and chart_key says which key was used. movie_key
+stays as it is.
+
 Columns:
     movie_key, chart_date    as in the input
+    chart_key                the movie's key in weekend_charts.csv (blank if there isn't one)
     first_theaters           theaters on chart_date's weekend (blank if the movie isn't
     first_gross              on that chart: see on_chart), and its gross
     theaters_wide_date       the wide weekend by each rule (blank if none in the window)
@@ -65,6 +73,9 @@ from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from chart_keys import load_weekend_keys, resolve_key  # noqa: E402
+
 DATA_DIR = Path(__file__).resolve().parent.parent
 
 
@@ -92,6 +103,7 @@ LEGS_TOLERANCE = 0.05  # legs from the charts may differ this much from The Numb
 FIELDNAMES = [
     "movie_key",
     "chart_date",
+    "chart_key",
     "first_theaters",
     "first_gross",
     "theaters_wide_date",
@@ -260,6 +272,7 @@ def legs_from_charts(weekends: dict[date, tuple], biggest_gross: int | None) -> 
 def main() -> None:
     movies = load_movies(MOVIE_DATA_PATH)
     charts, latest = load_charts(CHARTS_PATH)
+    weekend_keys = load_weekend_keys(CHARTS_PATH)
     release_info = load_release_info(RELEASE_INFO_PATH)
 
     rows, unparsed, type_counts = [], [], Counter()
@@ -269,8 +282,14 @@ def main() -> None:
         entries, bad_lines = parse_release_lines(release_info.get((movie["movie_key"], movie["chart_date"]), ""))
         unparsed += [(movie["movie_key"], line) for line in bad_lines]
         type_counts.update(e["type"] for e in entries)
-        weekends = charts.get(movie["movie_key"], {})
+        chart_key = movie["movie_key"]
+        weekends = charts.get(chart_key, {})
+        if date.fromisoformat(movie["chart_date"]) not in weekends:
+            # not on the chart as it is: use the key the chart has for this movie, if there is one
+            chart_key = resolve_key(movie["movie_key"], movie["chart_date"], weekend_keys) or ""
+            weekends = charts.get(chart_key, {})
         row = analyze(movie, weekends, entries, latest)
+        row["chart_key"] = chart_key
         rows.append(row)
 
         page_legs = re.match(r"\s*([\d.]+)", movie["legs"])
@@ -311,8 +330,11 @@ def report(rows, latest, type_counts, unparsed, legs_high, legs_low, legs_checke
     print(f"  opened_limited       {sum(r['opened_limited'] for r in rows):,}")
     print(f"  pending (may still expand, booking_date not final)  {sum(r['pending'] for r in rows):,}")
 
+    renamed = [(r["movie_key"], r["chart_key"]) for r in rows if r["chart_key"] and r["chart_key"] != r["movie_key"]]
+    print(f"\nMovies whose key on the charts differs from movie_key (matched by title part): {len(renamed):,}")
+    show(renamed, "{}  ->  {}")
     missing = [(r["movie_key"], r["chart_date"]) for r in rows if not r["on_chart"]]
-    print(f"\nMovies not on the chart for their chart_date: {len(missing):,}")
+    print(f"\nMovies not on the chart for their chart_date, even after matching: {len(missing):,}")
     show(missing, "{} {}")
 
     if with_info:

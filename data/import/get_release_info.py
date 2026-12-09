@@ -25,6 +25,7 @@ Files:
     INPUT_PATH   data/movie_data.csv, or data/sample_data/sample_movie_data.csv
                  when IS_SAMPLE_RUN is True.
     OUTPUT_PATH  data/release_info.csv, or data/sample_data/sample_release_info.csv.
+    CHARTS_PATH  data/weekend_charts.csv, only read when a page isn't found (below).
     No pages are cached: they are large and only one line is kept.
 
 Visiting a page takes about a second, so 6,600 movies take around 2 hours. Rows
@@ -33,6 +34,13 @@ script can be stopped and rerun. A page that fails to load (not a 404) is not
 saved, so a rerun tries it again. The run stops after MAX_CONSECUTIVE_FAILURES
 failures in a row, or after the same number of pages without a Summary section
 in a row, which means the page layout changed.
+
+Pages that moved: The Numbers gave some movies new addresses after box_office.csv
+was made ("Frequency" is now "Frequency-(2000)"), so the saved address gives a
+404. For those the script looks up the address the weekend charts use for the
+same movie (data/prep/chart_keys.py) and tries that. With RETRY_NOT_FOUND on, a
+rerun also visits the rows saved earlier as not found (page_found False) again and
+replaces them.
 
 Usage (from the repo root), after adjusting the settings below:
     python data/import/get_release_info.py
@@ -49,7 +57,9 @@ import requests
 from bs4 import BeautifulSoup
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "prep"))
 import get_box_office as box  # noqa: E402  (the label matching and page settings live there)
+from chart_keys import load_weekend_keys, resolve_key  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +75,8 @@ def data_file(name: str) -> Path:
 IS_SAMPLE_RUN = False  # True: read and write the sample files (data/sample_data/sample_<name>) instead of the real ones
 INPUT_PATH = data_file("movie_data.csv")
 OUTPUT_PATH = data_file("release_info.csv")
+CHARTS_PATH = data_file("weekend_charts.csv")
+RETRY_NOT_FOUND = True  # visit movies saved as page_found False again (a rerun replaces their rows)
 # ------------------------------------------------------------------------------
 
 MAX_CONSECUTIVE_FAILURES = box.MAX_CONSECUTIVE_FAILURES
@@ -98,6 +110,40 @@ def load_done(path: Path) -> set[tuple[str, str]]:
         return set()
     with path.open(newline="", encoding="utf-8") as f:
         return {(row["movie_key"], row["chart_date"]) for row in csv.DictReader(f)}
+
+
+def forget_not_found(path: Path) -> int:
+    """Remove the rows saved as page_found False, so those movies are visited again. Returns how many."""
+    if not path.exists():
+        return 0
+    with path.open(newline="", encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+    kept = [row for row in rows if row["page_found"] == "True"]
+    if len(kept) < len(rows):
+        temporary = path.with_name(path.name + ".tmp")
+        with temporary.open("w", newline="", encoding="utf-8") as f:
+            writer = csv.DictWriter(f, fieldnames=FIELDNAMES)
+            writer.writeheader()
+            writer.writerows(kept)
+        temporary.replace(path)
+    return len(rows) - len(kept)
+
+
+class ChartAddresses:
+    """The address the weekend charts use for a movie, read from CHARTS_PATH the first time it's needed."""
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.weekend_keys = None
+
+    def url_for(self, key: str, chart_date: str) -> str | None:
+        """The page address from the charts, or None if there is none or it is the saved one."""
+        if self.weekend_keys is None:
+            if not self.path.exists():
+                logger.warning("%s not found, so moved pages can't be looked up. Run get_weekend_charts.py.", self.path)
+            self.weekend_keys = load_weekend_keys(self.path) if self.path.exists() else {}
+        chart_key = resolve_key(key, chart_date, self.weekend_keys)
+        return f"{box.SITE_URL}/movie/{chart_key}" if chart_key and chart_key != key else None
 
 
 def fetch_movie_page(url: str) -> BeautifulSoup:
@@ -151,6 +197,10 @@ def save_rows(rows: list[dict], path: Path) -> None:
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
     movies = load_movies(INPUT_PATH)
+    if RETRY_NOT_FOUND:
+        retried = forget_not_found(OUTPUT_PATH)
+        if retried:
+            print(f"Trying {retried:,} pages again that were not found last time.", flush=True)
     done = load_done(OUTPUT_PATH)
     todo = []
     for key, (url, dates) in movies.items():
@@ -161,7 +211,10 @@ def main() -> None:
     print(f"{len(movies):,} movies in {INPUT_PATH.name}; {len(movies) - len(todo):,} already saved, {len(todo):,} to visit.",
           flush=True)
 
+    chart_addresses = ChartAddresses(CHARTS_PATH)
     saved_rows = not_found = no_releases = 0
+    moved: list[str] = []  # found at the address the charts use
+    still_missing: list[str] = []
     failed: list[str] = []  # not saved, so a rerun tries them again
     no_summary: list[str] = []  # likewise
     failures_in_a_row = no_summary_in_a_row = 0
@@ -173,7 +226,16 @@ def main() -> None:
             logger.info("Movie %d of %d: %s%s", number, len(todo), key, time_left(started, number - 1, len(todo)))
         page_found = True
         try:
-            releases = read_domestic_releases(fetch_movie_page(url))
+            try:
+                page = fetch_movie_page(url)
+            except requests.HTTPError as error:
+                new_url = chart_addresses.url_for(key, pending[0]) if box.is_not_found(error) else None
+                if new_url is None:
+                    raise
+                page = fetch_movie_page(new_url)  # a 404 here is handled below like any other
+                moved.append(key)
+                logger.info("%s: found at %s", key, new_url.rsplit("/", 1)[-1])
+            releases = read_domestic_releases(page)
             failures_in_a_row = no_summary_in_a_row = 0
         except NoSummaryError:
             logger.warning("%s: no Summary section on the page", key)
@@ -196,6 +258,7 @@ def main() -> None:
                     break
                 continue
             logger.warning("%s: movie page not found", key)
+            still_missing.append(key)
             releases, page_found = "", False
             failures_in_a_row = no_summary_in_a_row = 0
 
@@ -209,8 +272,12 @@ def main() -> None:
 
     print()
     print(f"Saved {saved_rows:,} rows to {OUTPUT_PATH}")
+    if moved:
+        print(f"{len(moved):,} pages had moved: found at the address the charts use.")
     if not_found:
-        print(f"{not_found:,} movie pages were not found (404): saved with no releases.")
+        print(f"{not_found:,} movie pages were not found (404): saved with no releases. "
+              f"They are the rows with page_found False in {OUTPUT_PATH.name}: {', '.join(still_missing[:10])}"
+              f"{' ...' if len(still_missing) > 10 else ''}")
     if no_releases:
         print(f"{no_releases:,} pages have no Domestic Releases row.")
     for label, keys in (("failed to load", failed), ("have no Summary section", no_summary)):
