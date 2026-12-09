@@ -70,7 +70,7 @@ OUTPUT_PATH = data_file("release_info.csv")
 MAX_CONSECUTIVE_FAILURES = box.MAX_CONSECUTIVE_FAILURES
 LABEL = "domestic releases"  # as box.normalize_label writes it
 FIELDNAMES = ["movie_key", "chart_date", "scraped_at", "page_found", "domestic_releases"]
-PROGRESS_EVERY = 100  # movies between progress lines
+PROGRESS_EVERY = 10  # movies between progress lines (about every 10 seconds)
 
 
 class NoSummaryError(Exception):
@@ -125,6 +125,18 @@ def read_domestic_releases(page: BeautifulSoup) -> str:
     return ""
 
 
+def time_left(started: float, finished: int, total: int) -> str:
+    """" (about 5 min left)" from how long the first `finished` movies took, or "" at the start."""
+    if finished < 1:
+        return ""
+    seconds = (time.monotonic() - started) / finished * (total - finished)
+    if seconds < 90:
+        return f" (about {seconds:.0f} sec left)"
+    if seconds < 5400:
+        return f" (about {seconds / 60:.0f} min left)"
+    return f" (about {seconds / 3600:.1f} hours left)"
+
+
 def save_rows(rows: list[dict], path: Path) -> None:
     """Append rows to the CSV, writing the header for a new file."""
     write_header = not path.exists() or path.stat().st_size == 0
@@ -146,7 +158,8 @@ def main() -> None:
         if pending:
             todo.append((key, url, pending))
     scraped_at = date.today().isoformat()
-    print(f"{len(movies):,} movies in {INPUT_PATH.name}; {len(movies) - len(todo):,} already saved, {len(todo):,} to visit.")
+    print(f"{len(movies):,} movies in {INPUT_PATH.name}; {len(movies) - len(todo):,} already saved, {len(todo):,} to visit.",
+          flush=True)
 
     saved_rows = not_found = no_releases = 0
     failed: list[str] = []  # not saved, so a rerun tries them again
@@ -154,7 +167,10 @@ def main() -> None:
     failures_in_a_row = no_summary_in_a_row = 0
     problem = None
 
+    started = time.monotonic()
     for number, (key, url, pending) in enumerate(todo, start=1):
+        if number == 1 or number % PROGRESS_EVERY == 0:
+            logger.info("Movie %d of %d: %s%s", number, len(todo), key, time_left(started, number - 1, len(todo)))
         page_found = True
         try:
             releases = read_domestic_releases(fetch_movie_page(url))
@@ -190,8 +206,6 @@ def main() -> None:
                  "page_found": page_found, "domestic_releases": releases} for d in pending]
         save_rows(rows, OUTPUT_PATH)
         saved_rows += len(rows)
-        if number % PROGRESS_EVERY == 0:
-            logger.info("%d of %d movies", number, len(todo))
 
     print()
     print(f"Saved {saved_rows:,} rows to {OUTPUT_PATH}")
