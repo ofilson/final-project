@@ -12,6 +12,7 @@ __pycache__/
 data/box_office.csv
 data/weekend_charts.csv
 data/release_info.csv
+data/wide_weekends.csv
 data/ratings.csv
 data/movie_data.csv
 data/skipped.csv

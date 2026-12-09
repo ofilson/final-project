@@ -16,12 +16,14 @@ Planned for mk2 unless marked otherwise. Finished items are listed first.
   - Result: weekly points 1,156 -> 1,188 and gap vs baseline +0.17 -> +0.21 per week.
 
 ## Box office rescrape (next)
-- **Save every weekend chart row**, not only "(new)" ones: movie, distributor, weekend gross, theaters, weeks in release. Written to a new file; existing data isn't overwritten.
-- **Wide weekend target:** the first weekend a movie plays 600+ theaters, instead of its first weekend. Platform releases (Frozen opening in 1 theater) get their real booking weekend; films that never go wide keep their first weekend. Also save the largest weekend, to compare.
-- **Booking week follows the wide weekend:** `evaluate.py` and competition use that date. Add an `opened_limited` input (limited first, then wide), since that plan is announced ahead.
-- **Distributor** as a model input; it also helps spot event screenings (Fathom, Trafalgar).
-- **Release type and dates** from the movie page's "Domestic Releases" line, if it lists them; this could be a cleaner source for the wide date.
-- Also helps: re-release and event detection (chart history), and the legs and total box office targets later.
+Data collected and computed; not yet in the dataset or the models.
+- **Done, every weekend chart row** (`get_weekend_charts.py` -> `weekend_charts.csv`): rank, gross, theaters, total gross and days in release for every movie on every chart from 2000. The charts have no distributor column.
+- **Done, release lines** (`get_release_info.py` -> `release_info.csv`): each movie's Domestic Releases dates, types (Limited, Wide, Expands Wide, ...) and distributors.
+- **Done, wide weekend data** (`data/prep/make_wide_weekends.py` -> `wide_weekends.csv`): `booking_date` (the first weekend within 12 weeks of the first chart weekend with 600+ theaters, else the first weekend), its theaters and gross, the biggest weekend over the movie's whole history, `opened_limited`, `distributor` and `pending`. The release-type ("label") wide weekend is computed alongside, and the report lists where the two differ. `chart_date` stays the movie's key.
+- **Booking week follows the wide weekend:** `evaluate.py` and competition use `booking_date`, and the holdout split and CV folds follow it. Movies marked `pending` (opened in a few theaters in the last 12 weeks) are left out until they settle.
+- **Wide weekend target:** `inflation_adjusted_opening_weekend` becomes the gross on `booking_date`. The inflation factors in `initial_cleaning.py` could use the real biggest weekend instead of assuming it is the opening weekend.
+- **Model inputs:** `opened_limited`, and `distributor` (it also helps spot event screenings: Fathom appears as "Fathom Events" and "Fathom Entertainment").
+- Also helps: re-release and event detection (chart history, days in release), and the legs and total box office targets later.
 
 ## Data
 - **Accurate budgets:** TMDB budgets of non-English films (354) may be in local currency, though most large ones look plausible. Compare against a second source such as Wikidata (P2130, which records the currency) and flag disagreements of 2x or more.
