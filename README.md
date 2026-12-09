@@ -40,6 +40,7 @@ files.
 | 1. Box office | `data/import/get_box_office.py` | The Numbers | `data/box_office.csv` |
 | 1b. Weekend charts | `data/import/get_weekend_charts.py` | The Numbers | `data/weekend_charts.csv` |
 | 2. Ratings | `data/import/get_ratings.py` | `box_office.csv`, OMDb | `ratings.csv`, `movie_data.csv`, `skipped.csv`, `not-found.csv` |
+| 2b. Release info | `data/import/get_release_info.py` | `movie_data.csv`, The Numbers | `release_info.csv` |
 | 3. Movie info | `data/import/get_movie_info.py` | `movie_data.csv`, TMDB | `info.csv`, `tmdb_not_found.csv`, `movie_data.csv` |
 | 4. Clean | `data/prep/initial_cleaning.py` | `movie_data.csv` | `movie_data_cleaned.csv` |
 | 5. Fix matches | `data/import/fix_matches.py` | the import files | `match_review.csv`, then the fixed import files |
@@ -55,6 +56,9 @@ Notes on the steps:
   output yet; it is the source for each movie's wide weekend (see FUTURE_ENHANCEMENTS.md).
 - **2.** OMDb's free tier allows 1,000 requests a day, so this takes several days. Rerun it each day.
   Between runs, review `skipped.csv` (see the script's docstring).
+- **2b.** Saves each movie's Domestic Releases lines (dates, release types, distributors) from its page, one
+  page per movie (about a second each; 6,600 movies take around 2 hours). Run it after step 2; rerun it later to
+  pick up movies added since. Can be stopped and rerun. Nothing reads its output yet; it is the source for each movie's wide weekend.
 - **5.** Lists the movies step 4 flagged as possible wrong matches. Fill in the fixes, rerun this
   script, then rerun step 4.
 - **7.** `MODEL` picks `"hgb"` (gradient boosting, gen 2) or `"tree"` (the gen 1 decision tree). The box

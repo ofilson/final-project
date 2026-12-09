@@ -1,0 +1,211 @@
+"""Save each movie's "Domestic Releases" lines from its page on The Numbers.
+
+A movie's page lists its US releases, one per line, for example:
+    November 22nd, 2013 (Limited) by Walt Disney | November 27th, 2013 (Expands Wide) by
+    Walt Disney | November 25th, 2020 (Wide) by Walt Disney
+Each line has a date, a release type (Wide, Expands Wide, Limited, Special Engagement,
+IMAX, ...), usually a distributor, and sometimes a note. They tell when a film
+opened limited and when it went wide, and who released it. This script only
+saves the lines as the page shows them, joined with " | ". Reading them is left
+to data/prep/make_wide_weekends.py, so the rules can change without visiting
+the pages again.
+
+Reads INPUT_PATH (movie_data.csv, made by get_ratings.py) and writes OUTPUT_PATH,
+one row per movie_key + chart_date. A movie that opened twice (the same
+movie_key on two dates) is visited once and gets a row for each date.
+
+Columns:
+    movie_key, chart_date    as in the input
+    scraped_at               when the page was read
+    page_found               False if the movie's page was missing (404)
+    domestic_releases        the lines, joined with " | "; blank if the page has
+                             no Domestic Releases row
+
+Files:
+    INPUT_PATH   data/movie_data.csv, or data/sample_data/sample_movie_data.csv
+                 when IS_SAMPLE_RUN is True.
+    OUTPUT_PATH  data/release_info.csv, or data/sample_data/sample_release_info.csv.
+    No pages are cached: they are large and only one line is kept.
+
+Visiting a page takes about a second, so 6,600 movies take around 2 hours. Rows
+are saved as they are read and movies already in OUTPUT_PATH are skipped, so the
+script can be stopped and rerun. A page that fails to load (not a 404) is not
+saved, so a rerun tries it again. The run stops after MAX_CONSECUTIVE_FAILURES
+failures in a row, or after the same number of pages without a Summary section
+in a row, which means the page layout changed.
+
+Usage (from the repo root), after adjusting the settings below:
+    python data/import/get_release_info.py
+"""
+
+import csv
+import logging
+import sys
+import time
+from datetime import date
+from pathlib import Path
+
+import requests
+from bs4 import BeautifulSoup
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import get_box_office as box  # noqa: E402  (the label matching and page settings live there)
+
+logger = logging.getLogger(__name__)
+
+DATA_DIR = Path(__file__).resolve().parent.parent
+
+
+def data_file(name: str) -> Path:
+    """data/<name>, or data/sample_data/sample_<name> when IS_SAMPLE_RUN is True."""
+    return DATA_DIR / "sample_data" / f"sample_{name}" if IS_SAMPLE_RUN else DATA_DIR / name
+
+
+# --- Settings: edit these before a run ---------------------------------------
+IS_SAMPLE_RUN = False  # True: read and write the sample files (data/sample_data/sample_<name>) instead of the real ones
+INPUT_PATH = data_file("movie_data.csv")
+OUTPUT_PATH = data_file("release_info.csv")
+# ------------------------------------------------------------------------------
+
+MAX_CONSECUTIVE_FAILURES = box.MAX_CONSECUTIVE_FAILURES
+LABEL = "domestic releases"  # as box.normalize_label writes it
+FIELDNAMES = ["movie_key", "chart_date", "scraped_at", "page_found", "domestic_releases"]
+PROGRESS_EVERY = 100  # movies between progress lines
+
+
+class NoSummaryError(Exception):
+    """A movie page has no Summary section."""
+
+
+def load_movies(path: Path) -> dict[str, tuple[str, list[str]]]:
+    """movie_key -> (page URL, the chart_dates it appears on), in file order."""
+    if not path.exists():
+        sys.exit(f"{path} not found. Run get_ratings.py first, or change INPUT_PATH.")
+    movies: dict[str, tuple[str, list[str]]] = {}
+    with path.open(newline="", encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            key, chart_date = row["movie_key"], row["chart_date"]
+            url = row.get("detail_url") or f"{box.SITE_URL}/movie/{key}"
+            dates = movies.setdefault(key, (url, []))[1]
+            if chart_date not in dates:
+                dates.append(chart_date)
+    return movies
+
+
+def load_done(path: Path) -> set[tuple[str, str]]:
+    """The movie_key + chart_date rows already saved, so a rerun skips them."""
+    if not path.exists():
+        return set()
+    with path.open(newline="", encoding="utf-8") as f:
+        return {(row["movie_key"], row["chart_date"]) for row in csv.DictReader(f)}
+
+
+def fetch_movie_page(url: str) -> BeautifulSoup:
+    """Download a movie page (no cache)."""
+    response = requests.get(url, headers=box.HEADERS, timeout=box.TIMEOUT_SECONDS)
+    response.raise_for_status()
+    time.sleep(box.REQUEST_DELAY_SECONDS)
+    return BeautifulSoup(response.text, "lxml")
+
+
+def read_domestic_releases(page: BeautifulSoup) -> str:
+    """The Domestic Releases lines, joined with " | ", or "" if the page has none.
+
+    Raises NoSummaryError if the page has no Summary section.
+    """
+    # The page repeats the summary for mobile, so only read the desktop tab.
+    summary = page.find(id="summary")
+    if summary is None:
+        raise NoSummaryError("no #summary section")
+    for label_tag in summary.find_all("b"):
+        if box.normalize_label(label_tag.get_text()) == LABEL:
+            label_cell = label_tag.find_parent("td")
+            value_cell = label_cell.find_next_sibling("td") if label_cell else None
+            return box.cell_value(value_cell) if value_cell else ""
+    return ""
+
+
+def save_rows(rows: list[dict], path: Path) -> None:
+    """Append rows to the CSV, writing the header for a new file."""
+    write_header = not path.exists() or path.stat().st_size == 0
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=FIELDNAMES)
+        if write_header:
+            writer.writeheader()
+        writer.writerows(rows)
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
+    movies = load_movies(INPUT_PATH)
+    done = load_done(OUTPUT_PATH)
+    todo = []
+    for key, (url, dates) in movies.items():
+        pending = [d for d in dates if (key, d) not in done]
+        if pending:
+            todo.append((key, url, pending))
+    scraped_at = date.today().isoformat()
+    print(f"{len(movies):,} movies in {INPUT_PATH.name}; {len(movies) - len(todo):,} already saved, {len(todo):,} to visit.")
+
+    saved_rows = not_found = no_releases = 0
+    failed: list[str] = []  # not saved, so a rerun tries them again
+    no_summary: list[str] = []  # likewise
+    failures_in_a_row = no_summary_in_a_row = 0
+    problem = None
+
+    for number, (key, url, pending) in enumerate(todo, start=1):
+        page_found = True
+        try:
+            releases = read_domestic_releases(fetch_movie_page(url))
+            failures_in_a_row = no_summary_in_a_row = 0
+        except NoSummaryError:
+            logger.warning("%s: no Summary section on the page", key)
+            no_summary.append(key)
+            no_summary_in_a_row += 1
+            failures_in_a_row = 0
+            if no_summary_in_a_row >= MAX_CONSECUTIVE_FAILURES:
+                problem = (f"{no_summary_in_a_row} pages in a row have no Summary section (last: {url}). "
+                           "The page layout may have changed.")
+                break
+            continue
+        except requests.RequestException as error:
+            if not box.is_not_found(error):
+                logger.error("%s: could not load (%s)", key, error)
+                failed.append(key)
+                failures_in_a_row += 1
+                no_summary_in_a_row = 0
+                if failures_in_a_row >= MAX_CONSECUTIVE_FAILURES:
+                    problem = f"{failures_in_a_row} pages failed to load in a row. Rerun to resume."
+                    break
+                continue
+            logger.warning("%s: movie page not found", key)
+            releases, page_found = "", False
+            failures_in_a_row = no_summary_in_a_row = 0
+
+        if page_found and not releases:
+            no_releases += 1
+        not_found += not page_found
+        rows = [{"movie_key": key, "chart_date": d, "scraped_at": scraped_at,
+                 "page_found": page_found, "domestic_releases": releases} for d in pending]
+        save_rows(rows, OUTPUT_PATH)
+        saved_rows += len(rows)
+        if number % PROGRESS_EVERY == 0:
+            logger.info("%d of %d movies", number, len(todo))
+
+    print()
+    print(f"Saved {saved_rows:,} rows to {OUTPUT_PATH}")
+    if not_found:
+        print(f"{not_found:,} movie pages were not found (404): saved with no releases.")
+    if no_releases:
+        print(f"{no_releases:,} pages have no Domestic Releases row.")
+    for label, keys in (("failed to load", failed), ("have no Summary section", no_summary)):
+        if keys:
+            print(f"{len(keys):,} pages {label} and were not saved; rerun to try them again: "
+                  f"{', '.join(keys[:10])}{' ...' if len(keys) > 10 else ''}")
+    if problem:
+        sys.exit(f"STOPPED: {problem}")
+
+
+if __name__ == "__main__":
+    main()
