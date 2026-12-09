@@ -38,6 +38,7 @@ files.
 | Step | Script | Reads | Writes |
 |---|---|---|---|
 | 1. Box office | `data/import/get_box_office.py` | The Numbers | `data/box_office.csv` |
+| 1b. Weekend charts | `data/import/get_weekend_charts.py` | The Numbers | `data/weekend_charts.csv` |
 | 2. Ratings | `data/import/get_ratings.py` | `box_office.csv`, OMDb | `ratings.csv`, `movie_data.csv`, `skipped.csv`, `not-found.csv` |
 | 3. Movie info | `data/import/get_movie_info.py` | `movie_data.csv`, TMDB | `info.csv`, `tmdb_not_found.csv`, `movie_data.csv` |
 | 4. Clean | `data/prep/initial_cleaning.py` | `movie_data.csv` | `movie_data_cleaned.csv` |
@@ -49,6 +50,9 @@ files.
 Notes on the steps:
 
 - **1.** Can be stopped and rerun; finished weekends are skipped.
+- **1b.** Saves every movie on every weekend chart, not only the new releases (about half an hour). Can be
+  stopped and rerun. It shares the page cache with step 1, so don't run both at once. Nothing reads its
+  output yet; it is the source for each movie's wide weekend (see FUTURE_ENHANCEMENTS.md).
 - **2.** OMDb's free tier allows 1,000 requests a day, so this takes several days. Rerun it each day.
   Between runs, review `skipped.csv` (see the script's docstring).
 - **5.** Lists the movies step 4 flagged as possible wrong matches. Fill in the fixes, rerun this

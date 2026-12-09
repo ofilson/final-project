@@ -10,6 +10,7 @@ __pycache__/
 
 # Data made by the scripts (the sample copies in data/sample_data/ are committed)
 data/box_office.csv
+data/weekend_charts.csv
 data/ratings.csv
 data/movie_data.csv
 data/skipped.csv
