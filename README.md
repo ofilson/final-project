@@ -63,7 +63,7 @@ Notes on the steps:
   since step 1 ("Frequency" is now "Frequency-(2000)"); the script finds those through `weekend_charts.csv`, and a rerun
   tries pages saved as not found (`page_found` False) again. Movies it can't match go in
   `data/prep/key_overrides.csv` (movie_key, chart_date and the key the site uses now); steps 2b and 2c read it.
-- **2c.** Finds each movie's wide weekend (the first weekend with 600+ theaters within 12 weeks) and booking
+- **2c.** Finds each movie's wide weekend (the first weekend with 200+ theaters within 12 weeks) and booking
   weekend, its biggest weekend, whether it opened limited, and its distributor. Rebuilt on every run; the
   report shows where the theaters rule and the release-type rule disagree. Movies whose key changed on the
   site are matched to their chart rows by title (`chart_key` column). Nothing reads its output yet.

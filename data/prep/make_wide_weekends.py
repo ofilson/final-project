@@ -92,7 +92,10 @@ CHARTS_PATH = data_file("weekend_charts.csv")
 RELEASE_INFO_PATH = data_file("release_info.csv")
 OUTPUT_PATH = data_file("wide_weekends.csv")
 WIDE_RULE = "theaters"  # "theaters" or "label": which wide weekend sets booking_date
-WIDE_THEATERS = 600  # theaters a weekend needs to count as wide
+# Theaters a weekend needs to count as "wide": when a regular cinema could book the movie. 200 rather than
+# the industry's 600 because 600 leaves many expansions on a tiny first weekend (377 movies, against 177 at
+# 200); lower than 200 moves many more movies (data/prep/check_wide_threshold.py shows the trade-off).
+WIDE_THEATERS = 200
 WINDOW_WEEKS = 12  # how far from the first weekend a wide weekend can be
 # ------------------------------------------------------------------------------
 

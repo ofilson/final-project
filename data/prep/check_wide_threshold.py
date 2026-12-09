@@ -8,7 +8,7 @@ that rule again with each cutoff in THRESHOLDS and prints one row for each:
     left small              movies that stay on a first weekend of under SMALL_FIRST_THEATERS
                             theaters although a weekend BIGGER_FACTOR times bigger followed
                             within the window: expansions to a few hundred theaters that a
-                            cutoff of 600 does not see
+                            high cutoff does not see
     pending                 movies that may still expand (booking date not final)
 It reads the same files as make_wide_weekends.py and writes nothing. To check the
 sample files, set IS_SAMPLE_RUN = True here.
