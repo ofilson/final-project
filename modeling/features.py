@@ -146,6 +146,7 @@ PRODUCTION_DETAIL_LABELS = {
     "Actors Making Their Directorial Debut": "Actors Making Their Directorial Debut",
     "F-Rated": "F-Rated",
     "Family Affair": "Family Affair",
+    "Relatives Playing Relatives": "Family Affair",
     # Premise and marketing
     "Animal Lead": "Animal Lead",
     "Ensemble": "Ensemble",
@@ -155,6 +156,8 @@ PRODUCTION_DETAIL_LABELS = {
     "Foreign Language": "Foreign Language",
     "Found Footage": "Found Footage",
     "Segments": "Segments",
+    "Compilations": "Compilations",
+    "Short Film": "Compilations",
     "Autobiographical": "Autobiographical",
     "Non-Drama Biographies": "Non-Drama Biographies",
     "Agitprop": "Agitprop",
