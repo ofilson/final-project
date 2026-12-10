@@ -43,7 +43,7 @@ files.
 | 2b. Release info | `data/import/get_release_info.py` | `movie_data.csv`, The Numbers | `release_info.csv` |
 | 2c. Wide weekends | `data/prep/make_wide_weekends.py` | `movie_data.csv`, `weekend_charts.csv`, `release_info.csv` | `wide_weekends.csv` |
 | 3. Movie info | `data/import/get_movie_info.py` | `movie_data.csv`, TMDB | `info.csv`, `tmdb_not_found.csv`, `movie_data.csv` |
-| 4. Clean | `data/prep/initial_cleaning.py` | `movie_data.csv` | `movie_data_cleaned.csv` |
+| 4. Clean | `data/prep/initial_cleaning.py` | `movie_data.csv`, `wide_weekends.csv` | `movie_data_cleaned.csv` |
 | 5. Fix matches | `data/import/fix_matches.py` | the import files | `match_review.csv`, then the fixed import files |
 | 6. Final dataset | `data/prep/make_final_dataset.py` | `movie_data_cleaned.csv` | `final_dataset.csv` |
 | 7. Models | `modeling/box_office_model.py`, `modeling/critic_score_model.py` | `final_dataset.csv` | `modeling/output/`, `modeling/results/cv_scores.csv` |
@@ -66,7 +66,10 @@ Notes on the steps:
 - **2c.** Finds each movie's wide weekend (the first weekend with 200+ theaters within 12 weeks) and booking
   weekend, its biggest weekend, whether it opened limited, and its distributor. Rebuilt on every run; the
   report shows where the theaters rule and the release-type rule disagree. Movies whose key changed on the
-  site are matched to their chart rows by title (`chart_key` column). Nothing reads its output yet.
+  site are matched to their chart rows by title (`chart_key` column). Step 4 joins its output.
+- **4.** Adds the booking columns from `wide_weekends.csv` next to the opening weekend ones
+  (`booking_date`, `booking_rule`, `booking_theaters`, `inflation_adjusted_booking_weekend`, `opened_limited`,
+  `distributor`, `pending`). Run step 2c first; a movie missing from it gets blanks and a warning.
 - **5.** Lists the movies step 4 flagged as possible wrong matches. Fill in the fixes, rerun this
   script, then rerun step 4.
 - **7.** `MODEL` picks `"hgb"` (gradient boosting, gen 2) or `"tree"` (the gen 1 decision tree). The box

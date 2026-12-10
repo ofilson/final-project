@@ -1,0 +1,232 @@
+movie_key,chart_date,chart_key,first_theaters,first_gross,theaters_wide_date,label_wide_date,rules_agree,booking_date,booking_rule,wide_theaters,wide_gross,biggest_weekend_date,biggest_weekend_gross,opened_limited,distributor,pending,has_release_info,on_chart
+Godzilla-Minus-Zero-(2026-Japan),2026-11-06,Godzilla-Minus-Zero-(2026-Japan),3254,30637997,2026-11-06,2026-11-06,True,2026-11-06,theaters,3254,30637997,2026-11-06,30637997,False,GKIDS,False,True,True
+Cat-in-the-Hat-The-(2026),2026-11-06,Cat-in-the-Hat-The-(2026),4003,20002705,2026-11-06,2026-11-06,True,2026-11-06,theaters,4003,20002705,2026-11-06,20002705,False,Warner Bros.,False,True,True
+Drummer-Boy-(2026),2026-11-06,Drummer-Boy-(2026),2850,9421843,2026-11-06,2026-11-06,True,2026-11-06,theaters,2850,9421843,2026-11-06,9421843,False,Angel Studios,False,True,True
+Ramayana-Part-1-(2026-India),2026-11-06,Ramayana-Part-1-(2026-India),1433,8939505,2026-11-06,2026-11-06,True,2026-11-06,theaters,1433,8939505,2026-11-06,8939505,False,Sony Pictures,False,True,True
+Wild-Horse-Nine-(2026-United-Kingdom),2026-11-06,Wild-Horse-Nine-(2026-United-Kingdom),1100,5906410,2026-11-06,2026-11-06,True,2026-11-06,theaters,1100,5906410,2026-11-06,5906410,False,Searchlight Pictures,False,True,True
+Jimmy-(2026),2026-11-06,Jimmy-(2026),1470,2082095,2026-11-06,2026-11-06,True,2026-11-06,theaters,1470,2082095,2026-11-06,2082095,False,Fathom Entertainment,False,True,True
+Heated-Rivalry-(2026-Canada),2026-11-06,Heated-Rivalry-(2026-Canada),1010,1422592,2026-11-06,,True,2026-11-06,theaters,1010,1422592,2026-11-06,1422592,False,Regal Entertainment,False,True,True
+Club-Kid-(2026),2026-11-06,Club-Kid-(2026),6,403475,,2026-11-27,False,2026-11-06,first_weekend,6,403475,2026-11-13,768367,False,A24,True,True,True
+I-Play-Rocky-(2026),2026-11-06,I-Play-Rocky-(2026),7,337465,,2026-11-20,False,2026-11-06,first_weekend,7,337465,2026-11-13,493707,False,Amazon MGM Studios,True,True,True
+BTS-World-Tour-Arirang-in-Buenos-Aires-and-Sao-Paulo-Live-Viewing-(2026-South-Korea),2026-10-30,BTS-World-Tour-Arirang-in-Buenos-Aires-and-Sao-Paulo-Live-Viewing-(2026-South-Korea),1010,2800000,2026-10-30,,True,2026-10-30,theaters,1010,2800000,2026-10-30,2800000,False,,False,True,True
+Everest-The-Other-Side-(2026),2026-10-30,Everest-The-Other-Side-(2026),515,1105277,2026-10-30,,True,2026-10-30,theaters,515,1105277,2026-10-30,1105277,False,,False,True,True
+Sight-and-Sound-Presents-Joshua-Live-(2026),2026-10-30,Sight-and-Sound-Presents-Joshua-Live-(2026),1230,751348,2026-10-30,2026-10-30,True,2026-10-30,theaters,1230,751348,2026-10-30,751348,False,Roadside Attractions,False,True,True
+Christmas-at-the-Kringles-(2026),2026-10-30,Christmas-at-the-Kringles-(2026),1825,710526,2026-10-30,2026-10-30,True,2026-10-30,theaters,1825,710526,2026-10-30,710526,False,Briarcliff Entertainment,False,True,True
+Mongoose-The-(2026),2026-10-30,Mongoose-The-(2026),1014,464421,2026-10-30,2026-10-30,True,2026-10-30,theaters,1014,464421,2026-10-30,464421,False,Samuel Goldwyn Films,False,True,True
+Mosquito-Bowl-The-(2026),2026-10-30,Mosquito-Bowl-The-(2026),349,460101,2026-10-30,,True,2026-10-30,theaters,349,460101,2026-10-30,460101,False,Netflix,False,True,True
+Breeder-(2026),2026-10-30,Breeder-(2026),777,297691,2026-10-30,2026-10-30,True,2026-10-30,theaters,777,297691,2026-10-30,297691,False,IFC Entertainment Group,False,True,True
+Clayface-(2026),2026-10-23,Clayface-(2026),3458,24002731,2026-10-23,2026-10-23,True,2026-10-23,theaters,3458,24002731,2026-10-23,24002731,False,Warner Bros.,False,True,True
+Wildwood-(2026),2026-10-23,Wildwood-(2026),2816,12302315,2026-10-23,2026-10-23,True,2026-10-23,theaters,2816,12302315,2026-10-23,12302315,False,Fathom Entertainment,False,True,True
+Wicker-(2026),2026-10-23,Wicker-(2026),1471,5745945,2026-10-23,2026-10-23,True,2026-10-23,theaters,1471,5745945,2026-10-23,5745945,False,Black Bear Pictures,False,True,True
+Talent-for-Murder-A-(2026),2026-10-23,Talent-for-Murder-A-(2026),876,717864,2026-10-23,2026-10-23,True,2026-10-23,theaters,876,717864,2026-10-23,717864,False,Bleecker Street,False,True,True
+Klara-and-the-Sun-(2026),2026-10-23,Klara-and-the-Sun-(2026),880,701059,2026-10-23,2026-10-23,True,2026-10-23,theaters,880,701059,2026-10-23,701059,False,Sony Pictures,False,True,True
+Only-Living-Pickpocket-in-New-York-The-(2026),2026-10-23,Only-Living-Pickpocket-in-New-York-The-(2026),6,138657,2026-10-30,2026-10-30,True,2026-10-30,theaters,1112,1901147,2026-10-30,1901147,True,Sony Pictures Classics,False,True,True
+Fatherland-(2026-Poland),2026-10-23,Fatherland-(2026-Poland),4,86112,,,True,2026-10-23,first_weekend,4,86112,2026-10-30,122149,False,MUBI,True,True,True
+Street-Fighter-(2026),2026-10-16,Street-Fighter-(2026),3575,30775377,2026-10-16,2026-10-16,True,2026-10-16,theaters,3575,30775377,2026-10-16,30775377,False,Paramount Pictures,False,True,True
+You-Can-See-Everything-(2026),2026-10-16,You-Can-See-Everything-(2026),855,15601418,2026-10-16,2026-10-16,True,2026-10-16,theaters,855,15601418,2026-10-23,18733547,False,A24,False,True,True
+Whalefall-(2026),2026-10-16,Whalefall-(2026),3065,7837153,2026-10-16,2026-10-16,True,2026-10-16,theaters,3065,7837153,2026-10-16,7837153,False,20th Century Studios,False,True,True
+Sense-and-Sensibility-(2026),2026-10-16,Sense-and-Sensibility-(2026),2545,7203465,2026-10-16,2026-10-16,True,2026-10-16,theaters,2545,7203465,2026-10-16,7203465,False,Focus Features,False,True,True
+Jailer-2-(2026-India),2026-10-16,Jailer-2-(2026-India),420,3091000,2026-10-16,,True,2026-10-16,theaters,420,3091000,2026-10-16,3091000,False,Shloka Entertainments,False,True,True
+Fresh-Meat-(2026-Canada),2026-10-16,Fresh-Meat-(2026-Canada),564,561614,2026-10-16,,True,2026-10-16,theaters,564,561614,2026-10-16,561614,False,Hades Films,False,True,True
+Crawlers-(2026),2026-10-16,Crawlers-(2026),1040,462691,2026-10-16,2026-10-16,True,2026-10-16,theaters,1040,462691,2026-10-16,462691,False,Roadside Attractions,False,True,True
+bola-negra-La-(2026-Spain),2026-10-16,bola-negra-La-(2026-Spain),4,277619,2026-11-06,,False,2026-11-06,theaters,473,958784,2026-11-06,958784,True,Netflix,False,True,True
+Once-Upon-a-Time-in-Harlem-(2026),2026-10-16,Once-Upon-a-Time-in-Harlem-(2026),2,65073,,,True,2026-10-16,first_weekend,2,65073,2026-11-13,126707,False,Neon,True,True,True
+Other-Mommy-(2026),2026-10-09,Other-Mommy-(2026),3365,27805825,2026-10-09,2026-10-09,True,2026-10-09,theaters,3365,27805825,2026-10-09,27805825,False,Universal,False,True,True
+Social-Reckoning-The-(2026),2026-10-09,Social-Reckoning-The-(2026),2606,5018263,2026-10-09,2026-10-09,True,2026-10-09,theaters,2606,5018263,2026-10-09,5018263,False,Sony Pictures,False,True,True
+Angel-and-the-Badman-(2026),2026-10-09,Angel-and-the-Badman-(2026),2263,2115116,2026-10-09,2026-10-09,True,2026-10-09,theaters,2263,2115116,2026-10-09,2115116,False,Angel Studios,False,True,True
+Once-Upon-A-Time-In-The-Middle-East-(2026-China),2026-10-09,Once-Upon-A-Time-In-The-Middle-East-(2026-China),126,214199,,,True,2026-10-09,first_weekend,126,214199,2026-10-09,214199,False,Well Go USA,True,True,True
+Fjord-(2026-Norway),2026-10-09,Fjord-(2026-Norway),4,128173,2026-10-30,,False,2026-10-30,theaters,540,437747,2026-10-30,437747,True,Neon,False,True,True
+Musk-(2026),2026-10-09,Musk-(2026),4,64087,2026-10-16,,False,2026-10-16,theaters,472,314489,2026-10-16,314489,True,Bleecker Street,False,True,True
+Verity-(2026),2026-10-02,Verity-(2026),3510,32031011,2026-10-02,2026-10-02,True,2026-10-02,theaters,3510,32031011,2026-10-02,32031011,False,Amazon MGM Studios,False,True,True
+Digger-(2026),2026-10-02,Digger-(2026),3321,8001856,2026-10-02,2026-10-02,True,2026-10-02,theaters,3321,8001856,2026-10-02,8001856,False,Warner Bros.,False,True,True
+Drishyam-The-Conclusion-(2026-India),2026-10-02,Drishyam-The-Conclusion-(2026-India),541,2740000,2026-10-02,,True,2026-10-02,theaters,541,2740000,2026-10-02,2740000,False,,False,True,True
+Met-Opera-Cosi-Fan-Tutti-(2026),2026-10-02,Met-Opera-Cosi-Fan-Tutti-(2026),646,563400,2026-10-02,,True,2026-10-02,theaters,646,563400,2026-10-02,563400,False,,False,True,True
+Beware-Boiuna-(2026),2026-10-02,Beware-Boiuna-(2026),1121,550546,2026-10-02,2026-10-02,True,2026-10-02,theaters,1121,550546,2026-10-02,550546,False,Lionsgate Premiere,False,True,True
+Rolling-Loud-The-Movie-(2026),2026-10-02,Rolling-Loud-The-Movie-(2026),868,474003,2026-10-02,2026-10-02,True,2026-10-02,theaters,868,474003,2026-10-02,474003,False,Ketchup Entertainment,False,True,True
+Naza-(2026-United-Kingdom),2026-10-02,Naza-(2026-United-Kingdom),1,56605,,,True,2026-10-02,first_weekend,1,56605,2026-10-09,297081,False,The Guardian,True,True,True
+Heart-of-the-Beast-(2026),2026-09-25,Heart-of-the-Beast-(2026),3435,20042473,2026-09-25,2026-09-25,True,2026-09-25,theaters,3435,20042473,2026-09-25,20042473,False,Paramount Pictures,False,True,True
+Primetime-(2026),2026-09-25,Primetime-(2026),2874,18830798,2026-09-25,2026-09-25,True,2026-09-25,theaters,2874,18830798,2026-09-25,18830798,False,A24,False,True,True
+Forgotten-Island-(2026),2026-09-25,Forgotten-Island-(2026),3548,13007005,2026-09-25,2026-09-25,True,2026-09-25,theaters,3548,13007005,2026-09-25,13007005,False,Universal,False,True,True
+Your-Mother-Your-Mother-Your-Mother-(2026),2026-09-25,Your-Mother-Your-Mother-Your-Mother-(2026),6,204008,2026-10-16,2026-10-09,False,2026-10-16,theaters,824,1164506,2026-10-16,1164506,True,Amazon MGM Studios,False,True,True
+Resident-Evil-(2026),2026-09-18,Resident-Evil-(2026),3684,60152878,2026-09-18,2026-09-18,True,2026-09-18,theaters,3684,60152878,2026-09-18,60152878,False,Sony Pictures,False,True,True
+Daniel-and-the-Fiery-Furnace-(2026),2026-09-18,Daniel-and-the-Fiery-Furnace-(2026),1525,3303548,2026-09-18,2026-09-18,True,2026-09-18,theaters,1525,3303548,2026-09-18,3303548,False,EKKL Entertainment,False,True,True
+Weight-The-(2026),2026-09-18,Weight-The-(2026),1504,2301059,2026-09-18,2026-09-18,True,2026-09-18,theaters,1504,2301059,2026-09-18,2301059,False,Vertical Entertainment,False,True,True
+Shaun-the-Sheep-The-Beast-of-Mossy-Bottom-(2026-United-Kingdom),2026-09-18,Shaun-the-Sheep-The-Beast-of-Mossy-Bottom-(2026-United-Kingdom),2183,1841234,2026-09-18,2026-09-18,True,2026-09-18,theaters,2183,1841234,2026-09-18,1841234,False,GKIDS,False,True,True
+History-of-Concrete-The-(2026),2026-09-18,History-of-Concrete-The-(2026),1,90892,,,True,2026-09-18,first_weekend,1,90892,2026-10-02,481144,False,Magnolia Pictures,True,True,True
+Practical-Magic-2-(2026),2026-09-11,Practical-Magic-2-(2026),4146,30002526,2026-09-11,2026-09-11,True,2026-09-11,theaters,4146,30002526,2026-09-11,30002526,False,Warner Bros.,False,True,True
+Runner-(2026-Dir-Scott-Waugh),2026-09-11,Runner-(2026-Dir-Scott-Waugh),2568,6462290,2026-09-11,2026-09-11,True,2026-09-11,theaters,2568,6462290,2026-09-11,6462290,False,Angel Studios,False,True,True
+Uprising-The-(2026),2026-09-11,Uprising-The-(2026),2068,3311085,2026-09-11,2026-09-11,True,2026-09-11,theaters,2068,3311085,2026-09-11,3311085,False,Focus Features,False,True,True
+Hope-(2026-South-Korea),2026-09-11,Hope-(2026-South-Korea),1560,3228335,2026-09-11,2026-09-11,True,2026-09-11,theaters,1560,3228335,2026-09-11,3228335,False,Neon,False,True,True
+Oasis-Dont-Look-Back-in-Anger-(2026),2026-09-11,Oasis-Dont-Look-Back-in-Anger-(2026),1225,1380015,2026-09-11,2026-09-11,True,2026-09-11,theaters,1225,1380015,2026-09-11,1380015,False,Walt Disney,False,True,True
+Fix-The-(2026),2026-09-11,Fix-The-(2026),1205,726161,2026-09-11,2026-09-11,True,2026-09-11,theaters,1205,726161,2026-09-11,726161,False,Briarcliff Entertainment,False,True,True
+If-I-Go-Will-They-Miss-Me-(2026),2026-09-11,If-I-Go-Will-They-Miss-Me-(2026),1,39186,2026-09-18,,False,2026-09-18,theaters,251,336477,2026-09-18,336477,True,Rich Spirit,False,True,True
+By-Any-Means-(2026),2026-09-04,By-Any-Means-(2026),2903,7522948,2026-09-04,2026-09-04,True,2026-09-04,theaters,2903,7522948,2026-09-04,7522948,False,Paramount Pictures,False,True,True
+Fall-2-Deadpoint-(2026),2026-09-04,Fall-2-Deadpoint-(2026),1704,2320061,2026-09-04,2026-09-04,True,2026-09-04,theaters,1704,2320061,2026-09-04,2320061,False,Lionsgate,False,True,True
+Onslaught-(2026),2026-09-04,Onslaught-(2026),1918,1914775,2026-09-04,2026-09-04,True,2026-09-04,theaters,1918,1914775,2026-09-04,1914775,False,A24,False,True,True
+Dear-You-(2026-China),2026-09-04,Dear-You-(2026-China),150,526262,,,True,2026-09-04,first_weekend,150,526262,2026-09-04,526262,False,Well Go USA,True,True,True
+Coyote-v-Acme-(2026),2026-08-28,Coyote-v-Acme-(2026),3575,15914007,2026-08-28,2026-08-28,True,2026-08-28,theaters,3575,15914007,2026-08-28,15914007,False,Ketchup Entertainment,False,True,True
+Dog-Stars-The-(2026),2026-08-28,Dog-Stars-The-(2026),3330,7709729,2026-08-28,2026-08-28,True,2026-08-28,theaters,3330,7709729,2026-08-28,7709729,False,20th Century Studios,False,True,True
+Buddy-(2026),2026-08-28,Buddy-(2026),1277,5464870,2026-08-28,2026-08-28,True,2026-08-28,theaters,1277,5464870,2026-09-04,5802653,False,Roadside Attractions,False,True,True
+Finding-Emily-(2026-United-Kingdom),2026-08-28,Finding-Emily-(2026-United-Kingdom),681,708905,2026-08-28,2026-08-28,True,2026-08-28,theaters,681,708905,2026-08-28,708905,False,Focus Features,False,True,True
+Idiots-(2026),2026-08-28,Idiots-(2026),1110,707759,2026-08-28,2026-08-28,True,2026-08-28,theaters,1110,707759,2026-08-28,707759,False,IFC Entertainment Group,False,True,True
+Colony-(2026-South-Korea),2026-08-28,Colony-(2026-South-Korea),411,676801,2026-08-28,,True,2026-08-28,theaters,411,676801,2026-08-28,676801,False,Well Go USA,False,True,True
+Legend-of-the-White-Dragon-(2026),2026-08-28,Legend-of-the-White-Dragon-(2026),596,542891,2026-08-28,2026-08-28,True,2026-08-28,theaters,596,542891,2026-08-28,542891,False,Well Go USA,False,True,True
+Insidious-Out-of-the-Further-(2026),2026-08-21,Insidious-Out-of-the-Further-(2026),3303,25106020,2026-08-21,2026-08-21,True,2026-08-21,theaters,3303,25106020,2026-08-21,25106020,False,Sony Pictures,False,True,True
+Mutiny-(2026-United-Kingdom),2026-08-21,Mutiny-(2026-United-Kingdom),2703,7709519,2026-08-21,2026-08-21,True,2026-08-21,theaters,2703,7709519,2026-08-21,7709519,False,Lionsgate,False,True,True
+Spa-Weekend-(2026),2026-08-21,Spa-Weekend-(2026),2009,3075694,2026-08-21,2026-08-21,True,2026-08-21,theaters,2009,3075694,2026-08-21,3075694,False,Black Bear Pictures,False,True,True
+Magic-Faraway-Tree-The-(2025-United-Kingdom),2026-08-21,Magic-Faraway-Tree-The-(2025-United-Kingdom),1611,1345146,2026-08-21,2026-08-21,True,2026-08-21,theaters,1611,1345146,2026-08-21,1345146,False,Vertical Entertainment,False,True,True
+It-Ends-(2026),2026-08-21,It-Ends-(2026),5,61287,2026-08-28,,False,2026-08-28,theaters,340,719690,2026-08-28,719690,True,Neon,False,True,True
+End-of-Oak-Street-The-(2026),2026-08-14,End-of-Oak-Street-The-(2026),3446,21010488,2026-08-14,2026-08-14,True,2026-08-14,theaters,3446,21010488,2026-08-14,21010488,False,Warner Bros.,False,True,True
+Paw-Patrol-The-Dino-Movie-(2026),2026-08-14,Paw-Patrol-The-Dino-Movie-(2026),3545,20254688,2026-08-14,2026-08-14,True,2026-08-14,theaters,3545,20254688,2026-08-14,20254688,False,Paramount Pictures,False,True,True
+Katseye-Wild-Hearts-(2026),2026-08-14,Katseye-Wild-Hearts-(2026),724,3950000,2026-08-14,,True,2026-08-14,theaters,724,3950000,2026-08-14,3950000,False,,False,True,True
+Six-The-Musical-Live-(2025-United-Kingdom),2026-08-14,Six-The-Musical-Live-(2025-United-Kingdom),1462,3002305,2026-08-14,2026-08-14,True,2026-08-14,theaters,1462,3002305,2026-08-14,3002305,False,Focus Features,False,True,True
+Brink-of-War-The-(2026),2026-08-14,Brink-of-War-The-(2026),2083,2689529,2026-08-14,2026-08-14,True,2026-08-14,theaters,2083,2689529,2026-08-14,2689529,False,Angel Studios,False,True,True
+Vishwanath-and-Sons-(2026-India),2026-08-14,Vishwanath-and-Sons-(2026-India),350,1634000,2026-08-14,,True,2026-08-14,theaters,350,1634000,2026-08-14,1634000,False,Shloka Entertainments,False,True,True
+Rivals-of-Amziah-King-The-(2026),2026-08-14,Rivals-of-Amziah-King-The-(2026),632,1024646,2026-08-14,2026-08-14,True,2026-08-14,theaters,632,1024646,2026-08-14,1024646,False,Black Bear Pictures,False,True,True
+Nimrods-(2026),2026-08-14,Nimrods-(2026),1012,910110,2026-08-14,2026-08-14,True,2026-08-14,theaters,1012,910110,2026-08-14,910110,False,Inaugural Entertainment,False,True,True
+Wrong-Girls-The-(2026),2026-08-14,Wrong-Girls-The-(2026),520,433662,2026-08-14,,True,2026-08-14,theaters,520,433662,2026-08-14,433662,False,Neon,False,True,True
+American-Doctor-(2026),2026-08-14,American-Doctor-(2026),1,41104,,,True,2026-08-14,first_weekend,1,41104,2026-08-28,103691,False,MPI Media Group,False,True,True
+One-Night-Only-(2026),2026-08-07,One-Night-Only-(2026),3012,5508045,2026-08-07,2026-08-07,True,2026-08-07,theaters,3012,5508045,2026-08-07,5508045,False,Universal,False,True,True
+Super-Troopers-3-(2026),2026-08-07,Super-Troopers-3-(2026),2760,4002283,2026-08-07,2026-08-07,True,2026-08-07,theaters,2760,4002283,2026-08-07,4002283,False,Searchlight Pictures,False,True,True
+Ice-Cream-Man-(2026),2026-08-07,Ice-Cream-Man-(2026),1592,2118000,2026-08-07,2026-08-07,True,2026-08-07,theaters,1592,2118000,2026-08-07,2118000,False,Iconic Releasing,False,True,True
+CatVideoFest-2026-(2026),2026-08-07,CatVideoFest-2026-(2026),255,568414,2026-08-07,,True,2026-08-07,theaters,255,568414,2026-08-07,568414,False,Oscilloscope Pictures,False,True,True
+Cookie-Queens-(2026),2026-08-07,Cookie-Queens-(2026),446,354262,2026-08-07,,True,2026-08-07,theaters,446,354262,2026-08-07,354262,False,Roadside Attractions,False,True,True
+Tony-(2026),2026-08-07,Tony-(2026),6,348995,2026-08-21,2026-08-21,True,2026-08-21,theaters,1642,4951385,2026-08-21,4951385,True,A24,False,True,True
+Teenage-Sex-and-Death-at-Camp-Miasma-(2026),2026-08-07,Teenage-Sex-and-Death-at-Camp-Miasma-(2026),5,249606,2026-08-21,2026-08-21,True,2026-08-21,theaters,1036,1914445,2026-08-21,1914445,True,MUBI,False,True,True
+Late-Fame-(2026),2026-08-07,Late-Fame-(2026),2,41285,,,True,2026-08-07,first_weekend,2,41285,2026-08-21,78650,False,Magnolia Pictures,False,True,True
+Spider-Man-Brand-New-Day-(2026),2026-07-31,Spider-Man-Brand-New-Day-(2026),4487,360091572,2026-07-31,2026-07-31,True,2026-07-31,theaters,4487,360091572,2026-07-31,360091572,False,Sony Pictures,False,True,True
+I-Want-Your-Sex-(2026),2026-07-31,I-Want-Your-Sex-(2026),705,634877,2026-07-31,2026-07-31,True,2026-07-31,theaters,705,634877,2026-07-31,634877,False,Magnolia Pictures,False,True,True
+Samurai-and-the-Prisoner-The-(2026-Japan),2026-07-31,Samurai-and-the-Prisoner-The-(2026-Japan),3,64474,,,True,2026-07-31,first_weekend,3,64474,2026-08-07,179875,False,Janus Films,False,True,True
+Hadestown-The-Musical-(2026),2026-07-24,Hadestown-The-Musical-(2026),1949,10261123,2026-07-24,2026-07-24,True,2026-07-24,theaters,1949,10261123,2026-07-24,10261123,False,Bleecker Street,False,True,True
+Motor-City-(2026),2026-07-24,Motor-City-(2026),1600,1693905,2026-07-24,2026-07-24,True,2026-07-24,theaters,1600,1693905,2026-07-24,1693905,False,IFC Entertainment Group,False,True,True
+Jana-Nayagan-(2026-India),2026-07-24,Jana-Nayagan-(2026-India),415,740000,2026-07-24,,True,2026-07-24,theaters,415,740000,2026-07-24,740000,False,Prime Media Pictures,False,True,True
+Her-Private-Hell-(2026),2026-07-24,Her-Private-Hell-(2026),675,538839,2026-07-24,2026-07-24,True,2026-07-24,theaters,675,538839,2026-07-24,538839,False,Neon,False,True,True
+Pinocchio-Unstrung-(2026),2026-07-24,Pinocchio-Unstrung-(2026),505,386467,2026-07-24,,True,2026-07-24,theaters,505,386467,2026-07-24,386467,False,Viva Pictures,False,True,True
+Haunted-Heist-(2026),2026-07-24,Haunted-Heist-(2026),373,302543,2026-07-24,,True,2026-07-24,theaters,373,302543,2026-07-24,302543,False,Variance Films,False,True,True
+Odyssey-The-(2026),2026-07-17,Odyssey-The-(2026),3919,123502900,2026-07-17,2026-07-17,True,2026-07-17,theaters,3919,123502900,2026-07-17,123502900,False,Universal,False,True,True
+Moana-(2026),2026-07-10,Moana-(2026),3875,43142824,2026-07-10,2026-07-10,True,2026-07-10,theaters,3875,43142824,2026-07-10,43142824,False,Walt Disney,False,True,True
+Evil-Dead-Burn-(2026),2026-07-10,Evil-Dead-Burn-(2026),3004,13701012,2026-07-10,2026-07-10,True,2026-07-10,theaters,3004,13701012,2026-07-10,13701012,False,Warner Bros.,False,True,True
+Gail-Daughtry-and-the-Celebrity-Sex-Pass-(2026),2026-07-10,Gail-Daughtry-and-the-Celebrity-Sex-Pass-(2026),1000,898962,2026-07-10,2026-07-10,True,2026-07-10,theaters,1000,898962,2026-07-10,898962,False,Sony Pictures Classics,False,True,True
+Minions-and-Monsters-(2026),2026-07-03,Minions-and-Monsters-(2026),4243,37003505,2026-07-03,2026-07-03,True,2026-07-03,theaters,4243,37003505,2026-07-03,37003505,False,Universal,False,True,True
+Young-Washington-(2026),2026-07-03,Young-Washington-(2026),2725,19372216,2026-07-03,2026-07-03,True,2026-07-03,theaters,2725,19372216,2026-07-03,19372216,False,Angel Studios,False,True,True
+Mary-Oliver-Saved-by-the-Beauty-of-the-World-(2026),2026-07-03,Mary-Oliver-Saved-by-the-Beauty-of-the-World-(2026),4,24625,,,True,2026-07-03,first_weekend,4,24625,2026-07-31,70380,False,Kino Lorber,False,True,True
+Supergirl-(2026),2026-06-26,Supergirl-(2026),3602,37102018,2026-06-26,2026-06-26,True,2026-06-26,theaters,3602,37102018,2026-06-26,37102018,False,Warner Bros.,False,True,True
+Jackass-Best-and-Last-(2026),2026-06-26,Jackass-Best-and-Last-(2026),2855,8464977,2026-06-26,2026-06-26,True,2026-06-26,theaters,2855,8464977,2026-06-26,8464977,False,Paramount Pictures,False,True,True
+BLEACH-Thousand-Year-Blood-War-The-Calamity-(2026-Japan),2026-06-26,BLEACH-Thousand-Year-Blood-War-The-Calamity-(2026-Japan),943,1954000,2026-06-26,2026-06-26,True,2026-06-26,theaters,943,1954000,2026-06-26,1954000,False,Fathom Entertainment,False,True,True
+Lucky-Strike-(2026),2026-06-26,Lucky-Strike-(2026),772,803112,2026-06-26,2026-06-26,True,2026-06-26,theaters,772,803112,2026-06-26,803112,False,Roadside Attractions,False,True,True
+Invite-The-(2026),2026-06-26,Invite-The-(2026),7,379104,2026-07-10,2026-07-10,True,2026-07-10,theaters,1610,5928617,2026-07-10,5928617,True,A24,False,True,True
+Toy-Story-5-(2026),2026-06-19,Toy-Story-5-(2026),4425,159677837,2026-06-19,2026-06-19,True,2026-06-19,theaters,4425,159677837,2026-06-19,159677837,False,Walt Disney,False,True,True
+Death-of-Robin-Hood-The-(2026),2026-06-19,Death-of-Robin-Hood-The-(2026),1762,2867662,2026-06-19,2026-06-19,True,2026-06-19,theaters,1762,2867662,2026-06-19,2867662,False,A24,False,True,True
+Leviticus-(2026-Australia),2026-06-19,Leviticus-(2026-Australia),1076,2610696,2026-06-19,2026-06-19,True,2026-06-19,theaters,1076,2610696,2026-06-19,2610696,False,Neon,False,True,True
+Girls-Like-Girls-(2026),2026-06-19,Girls-Like-Girls-(2026),504,1511430,2026-06-19,,True,2026-06-19,theaters,504,1511430,2026-06-19,1511430,False,Focus Features,False,True,True
+Maddies-Secret-(2026),2026-06-19,Maddies-Secret-(2026),1,58206,,,True,2026-06-19,first_weekend,1,58206,2026-07-03,212543,False,Magnolia Pictures,False,True,True
+Disclosure-Day-(2026),2026-06-12,Disclosure-Day-(2026),3824,44530925,2026-06-12,2026-06-12,True,2026-06-12,theaters,3824,44530925,2026-06-12,44530925,False,Universal,False,True,True
+Furious-The-(2026-Hong-Kong),2026-06-12,Furious-The-(2026-Hong-Kong),1251,2805717,2026-06-12,2026-06-12,True,2026-06-12,theaters,1251,2805717,2026-06-12,2805717,False,Lionsgate,False,True,True
+Stop-That-Train-(2026),2026-06-12,Stop-That-Train-(2026),1161,2024687,2026-06-12,2026-06-12,True,2026-06-12,theaters,1161,2024687,2026-06-12,2024687,False,Bleecker Street,False,True,True
+Scary-Movie-(2026),2026-06-05,Scary-Movie-(2026),3490,54336626,2026-06-05,2026-06-05,True,2026-06-05,theaters,3490,54336626,2026-06-05,54336626,False,Paramount Pictures,False,True,True
+Masters-of-the-Universe-(2026),2026-06-05,Masters-of-the-Universe-(2026),3677,29439929,2026-06-05,2026-06-05,True,2026-06-05,theaters,3677,29439929,2026-06-05,29439929,False,Amazon MGM Studios,False,True,True
+Amazing-Digital-Circus-The-The-Last-Act-(2026),2026-06-05,Amazing-Digital-Circus-The-The-Last-Act-(2026),2221,12392184,2026-06-05,2026-06-05,True,2026-06-05,theaters,2221,12392184,2026-06-05,12392184,False,Fathom Entertainment,False,True,True
+Backrooms-(2026),2026-05-29,Backrooms-(2026),3442,81402424,2026-05-29,2026-05-29,True,2026-05-29,theaters,3442,81402424,2026-05-29,81402424,False,A24,False,True,True
+Breadwinner-The-(2026),2026-05-29,Breadwinner-The-(2026),3252,7353073,2026-05-29,2026-05-29,True,2026-05-29,theaters,3252,7353073,2026-05-29,7353073,False,Sony Pictures,False,True,True
+Pressure-(2026-United-Kingdom),2026-05-29,Pressure-(2026-United-Kingdom),1829,5811480,2026-05-29,2026-05-29,True,2026-05-29,theaters,1829,5811480,2026-05-29,5811480,False,Focus Features,False,True,True
+Revolutionary-America-(2026),2026-05-29,Revolutionary-America-(2026),762,438385,2026-05-29,2026-05-29,True,2026-05-29,theaters,762,438385,2026-05-29,438385,False,Fathom Entertainment,False,True,True
+Power-Ballad-(2026),2026-05-29,Power-Ballad-(2026),10,177881,2026-06-05,2026-06-05,True,2026-06-05,theaters,1275,1288472,2026-06-05,1288472,True,Lionsgate,False,True,True
+Star-Wars-The-Mandalorian-and-Grogu-(2026),2026-05-22,Star-Wars-The-Mandalorian-and-Grogu-(2026),4300,81670433,2026-05-22,2026-05-22,True,2026-05-22,theaters,4300,81670433,2026-05-22,81670433,False,Walt Disney,False,True,True
+Passenger-(2026),2026-05-22,Passenger-(2026),2534,8746797,2026-05-22,2026-05-22,True,2026-05-22,theaters,2534,8746797,2026-05-22,8746797,False,Paramount Pictures,False,True,True
+I-Love-Boosters-(2026),2026-05-22,I-Love-Boosters-(2026),1750,3783187,2026-05-22,2026-05-22,True,2026-05-22,theaters,1750,3783187,2026-05-22,3783187,False,Neon,False,True,True
+Tuner-(2026),2026-05-22,Tuner-(2026),4,104420,2026-05-29,,False,2026-05-29,theaters,452,1726332,2026-05-29,1726332,True,Black Bear Pictures,False,True,True
+Obsession-(2026),2026-05-15,Obsession-(2026),2615,17196855,2026-05-15,2026-05-15,True,2026-05-15,theaters,2615,17196855,2026-05-29,27395480,False,Focus Features,False,True,True
+In-the-Grey-(2026),2026-05-15,In-the-Grey-(2026),2018,2926879,2026-05-15,2026-05-15,True,2026-05-15,theaters,2018,2926879,2026-05-15,2926879,False,Black Bear Pictures,False,True,True
+Is-God-Is-(2026),2026-05-15,Is-God-Is-(2026),1510,2215153,2026-05-15,2026-05-15,True,2026-05-15,theaters,1510,2215153,2026-05-15,2215153,False,Amazon MGM Studios,False,True,True
+Mobile-Suit-Gundam-Hathaway-The-Sorcery-of-Nymph-Circe-(2026-Japan),2026-05-15,Mobile-Suit-Gundam-Hathaway-The-Sorcery-of-Nymph-Circe-(2026-Japan),894,820038,2026-05-15,2026-05-15,True,2026-05-15,theaters,894,820038,2026-05-15,820038,False,Bandai Entertainment,False,True,True
+Mage-du-Kremlin-Le-(2025-France),2026-05-15,Mage-du-Kremlin-Le-(2025-France),582,485979,2026-05-15,,True,2026-05-15,theaters,582,485979,2026-05-15,485979,False,Vertical Entertainment,False,True,True
+Mortal-Kombat-II-(2026),2026-05-08,Mortal-Kombat-II-(2026),3503,38501177,2026-05-08,2026-05-08,True,2026-05-08,theaters,3503,38501177,2026-05-08,38501177,False,Warner Bros.,False,True,True
+Sheep-Detectives-The-(2026),2026-05-08,Sheep-Detectives-The-(2026),3457,15087796,2026-05-08,2026-05-08,True,2026-05-08,theaters,3457,15087796,2026-05-08,15087796,False,Amazon MGM Studios,False,True,True
+Billie-Eilish-Hit-Me-Hard-and-Soft-The-Tour-(2026),2026-05-08,Billie-Eilish-Hit-Me-Hard-and-Soft-The-Tour-(2026),2613,7011311,2026-05-08,2026-05-08,True,2026-05-08,theaters,2613,7011311,2026-05-08,7011311,False,Paramount Pictures,False,True,True
+Devil-Wears-Prada-2-The-(2026),2026-05-01,Devil-Wears-Prada-2-The-(2026),4150,76747075,2026-05-01,2026-05-01,True,2026-05-01,theaters,4150,76747075,2026-05-01,76747075,False,20th Century Studios,False,True,True
+Hokum-(2026),2026-05-01,Hokum-(2026),1885,6428305,2026-05-01,2026-05-01,True,2026-05-01,theaters,1885,6428305,2026-05-01,6428305,False,Neon,False,True,True
+Animal-Farm-(2026),2026-05-01,Animal-Farm-(2026),2600,3301363,2026-05-01,2026-05-01,True,2026-05-01,theaters,2600,3301363,2026-05-01,3301363,False,Angel Studios,False,True,True
+Deep-Water-(2026-New-Zealand),2026-05-01,Deep-Water-(2026-New-Zealand),1675,2103911,2026-05-01,2026-05-01,True,2026-05-01,theaters,1675,2103911,2026-05-01,2103911,False,Magenta Light Studios,False,True,True
+Story-of-Everything-The-(2026),2026-05-01,Story-of-Everything-The-(2026),513,1113455,2026-05-01,,True,2026-05-01,theaters,513,1113455,2026-05-01,1113455,False,Fathom Entertainment,False,True,True
+That-Time-I-Got-Reincarnated-as-a-Slime-the-Movie-Tears-of-the-Azure-Sea-(2026-Japan),2026-05-01,That-Time-I-Got-Reincarnated-as-a-Slime-the-Movie-Tears-of-the-Azure-Sea-(2026-Japan),837,947325,2026-05-01,2026-05-01,True,2026-05-01,theaters,837,947325,2026-05-01,947325,False,Sony Pictures,False,True,True
+RZAs-One-Spoon-of-Chocolate-(2026),2026-05-01,RZAs-One-Spoon-of-Chocolate-(2026),636,558440,2026-05-01,2026-05-01,True,2026-05-01,theaters,636,558440,2026-05-01,558440,False,Variance Films,False,True,True
+Michael-(2026),2026-04-24,Michael-(2026),3955,97206874,2026-04-24,2026-04-24,True,2026-04-24,theaters,3955,97206874,2026-04-24,97206874,False,Lionsgate,False,True,True
+Over-Your-Dead-Body-(2026),2026-04-24,Over-Your-Dead-Body-(2026),1550,1393356,2026-04-24,2026-04-24,True,2026-04-24,theaters,1550,1393356,2026-04-24,1393356,False,IFC Entertainment Group,False,True,True
+American-Youngboy-(2026),2026-04-24,American-Youngboy-(2026),583,1190000,2026-04-24,,True,2026-04-24,theaters,583,1190000,2026-04-24,1190000,False,IndeFilms,False,True,True
+Fuze-(2026-United-Kingdom),2026-04-24,Fuze-(2026-United-Kingdom),1164,1004330,2026-04-24,2026-04-24,True,2026-04-24,theaters,1164,1004330,2026-04-24,1004330,False,Roadside Attractions,False,True,True
+I-Swear-(2025-United-Kingdom),2026-04-24,I-Swear-(2025-United-Kingdom),645,666403,2026-04-24,2026-04-24,True,2026-04-24,theaters,645,666403,2026-04-24,666403,False,Sony Pictures Classics,False,True,True
+Desert-Warrior-(2026-Saudi-Arabia),2026-04-24,Desert-Warrior-(2026-Saudi-Arabia),1010,487848,2026-04-24,2026-04-24,True,2026-04-24,theaters,1010,487848,2026-04-24,487848,False,Vertical Entertainment,False,True,True
+Lee-Cronins-The-Mummy-(2026),2026-04-17,Lee-Cronins-The-Mummy-(2026),3304,13517172,2026-04-17,2026-04-17,True,2026-04-17,theaters,3304,13517172,2026-04-17,13517172,False,Warner Bros.,False,True,True
+Normal-(2026),2026-04-17,Normal-(2026),2060,2550311,2026-04-17,2026-04-17,True,2026-04-17,theaters,2060,2550311,2026-04-17,2550311,False,Magnolia Pictures,False,True,True
+Bhooth-Bangla-(2026-India),2026-04-17,Bhooth-Bangla-(2026-India),500,977000,2026-04-17,,True,2026-04-17,theaters,500,977000,2026-04-17,977000,False,Funasia Films,False,True,True
+Mile-End-Kicks-(2026-Canada),2026-04-17,Mile-End-Kicks-(2026-Canada),380,263772,2026-04-17,,True,2026-04-17,theaters,380,263772,2026-04-17,263772,False,Sumerian,False,True,True
+Mother-Mary-(2026),2026-04-17,Mother-Mary-(2026),5,168063,2026-04-24,2026-04-24,True,2026-04-24,theaters,1103,1277576,2026-04-24,1277576,True,A24,False,True,True
+Blue-Heron-(2026-Canada),2026-04-17,Blue-Heron-(2026-Canada),1,17703,,,True,2026-04-17,first_weekend,1,17703,2026-05-08,109611,False,Janus Films,False,True,True
+You-Me-and-Tuscany-(2026),2026-04-10,You-Me-and-Tuscany-(2026),3151,7753150,2026-04-10,2026-04-10,True,2026-04-10,theaters,3151,7753150,2026-04-10,7753150,False,Universal,False,True,True
+BTS-World-Tour-Arirang-Live-Viewing-(2026-South-Korea),2026-04-10,BTS-World-Tour-Arirang-Live-Viewing-(2026-South-Korea),1189,2440000,2026-04-10,,True,2026-04-10,theaters,1189,2440000,2026-06-12,3800000,False,,False,True,True
+Faces-of-Death-(2026),2026-04-10,Faces-of-Death-(2026),1600,1647717,2026-04-10,2026-04-10,True,2026-04-10,theaters,1600,1647717,2026-04-10,1647717,False,IFC Entertainment Group,False,True,True
+Exit-8-The-(2025-Japan),2026-04-10,Exit-8-The-(2025-Japan),495,1435789,2026-04-10,,True,2026-04-10,theaters,495,1435789,2026-04-10,1435789,False,Neon,False,True,True
+Hunting-Matthew-Nichols-(2026-Canada),2026-04-10,Hunting-Matthew-Nichols-(2026-Canada),901,600000,2026-04-10,2026-04-10,True,2026-04-10,theaters,901,600000,2026-04-10,600000,False,Dropshock Pictures,False,True,True
+Christophers-The-(2026),2026-04-10,Christophers-The-(2026),4,80672,2026-04-17,,False,2026-04-17,theaters,364,610208,2026-04-17,610208,True,Neon,False,True,True
+Steal-This-Story-Please-(2026),2026-04-10,Steal-This-Story-Please-(2026),1,31485,,,True,2026-04-10,first_weekend,1,31485,2026-05-08,68560,False,Xceptional Communications,False,True,True
+Super-Mario-Galaxy-Movie-The-(2026),2026-04-03,Super-Mario-Galaxy-Movie-The-(2026),4252,131703340,2026-04-03,2026-04-03,True,2026-04-03,theaters,4252,131703340,2026-04-03,131703340,False,Universal,False,True,True
+Drama-The-(2026),2026-04-03,Drama-The-(2026),3087,14380197,2026-04-03,2026-04-03,True,2026-04-03,theaters,3087,14380197,2026-04-03,14380197,False,A24,False,True,True
+Great-Awakening-A-(2026),2026-04-03,Great-Awakening-A-(2026),1289,2041328,2026-04-03,2026-04-03,True,2026-04-03,theaters,1289,2041328,2026-04-03,2041328,False,Roadside Attractions,False,True,True
+They-Will-Kill-You-(2026),2026-03-27,They-Will-Kill-You-(2026),2778,4970938,2026-03-27,2026-03-27,True,2026-03-27,theaters,2778,4970938,2026-03-27,4970938,False,Warner Bros.,False,True,True
+Forbidden-Fruits-(2026),2026-03-27,Forbidden-Fruits-(2026),1525,1171861,2026-03-27,2026-03-27,True,2026-03-27,theaters,1525,1171861,2026-03-27,1171861,False,IFC Entertainment Group,False,True,True
+AI-Doc-The-Or-How-I-Became-an-Apocaloptimist-(2026),2026-03-27,AI-Doc-The-Or-How-I-Became-an-Apocaloptimist-(2026),786,646020,2026-03-27,2026-03-27,True,2026-03-27,theaters,786,646020,2026-03-27,646020,False,Focus Features,False,True,True
+Fantasy-Life-(2026),2026-03-27,Fantasy-Life-(2026),1,34616,2026-04-03,,False,2026-04-03,theaters,215,311391,2026-04-03,311391,True,Greenwich Entertainment,False,True,True
+Project-Hail-Mary-(2026),2026-03-20,Project-Hail-Mary-(2026),4007,80506007,2026-03-20,2026-03-20,True,2026-03-20,theaters,4007,80506007,2026-03-20,80506007,False,Amazon MGM Studios,False,True,True
+Dhurandhar-The-Revenge-(2026-India),2026-03-20,Dhurandhar-The-Revenge-(2026-India),987,10037581,2026-03-20,2026-03-20,True,2026-03-20,theaters,987,10037581,2026-03-20,10037581,False,Moviegoers Entertainment,False,True,True
+Ready-or-Not-2-Here-I-Come-(2026),2026-03-20,Ready-or-Not-2-Here-I-Come-(2026),3010,9075271,2026-03-20,2026-03-20,True,2026-03-20,theaters,3010,9075271,2026-03-20,9075271,False,Searchlight Pictures,False,True,True
+Pout-Pout-Fish-The-(2025-Australia),2026-03-20,Pout-Pout-Fish-The-(2025-Australia),1860,1325363,2026-03-20,2026-03-20,True,2026-03-20,theaters,1860,1325363,2026-03-20,1325363,False,Viva Pictures,False,True,True
+Reminders-of-Him-(2026),2026-03-13,Reminders-of-Him-(2026),3402,17979940,2026-03-13,2026-03-13,True,2026-03-13,theaters,3402,17979940,2026-03-13,17979940,False,Universal,False,True,True
+undertone-(2026-Canada),2026-03-13,undertone-(2026-Canada),2570,9339663,2026-03-13,2026-03-13,True,2026-03-13,theaters,2570,9339663,2026-03-13,9339663,False,A24,False,True,True
+Slanted-(2026),2026-03-13,Slanted-(2026),588,625667,2026-03-13,,True,2026-03-13,theaters,588,625667,2026-03-13,625667,False,Bleecker Street,False,True,True
+Hoppers-(2026),2026-03-06,Hoppers-(2026),4000,45349901,2026-03-06,2026-03-06,True,2026-03-06,theaters,4000,45349901,2026-03-06,45349901,False,Walt Disney,False,True,True
+Bride-The-(2026),2026-03-06,Bride-The-(2026),3304,7051476,2026-03-06,2026-03-06,True,2026-03-06,theaters,3304,7051476,2026-03-06,7051476,False,Warner Bros.,False,True,True
+Protector-(2026),2026-03-06,Protector-(2026),1007,744024,2026-03-06,2026-03-06,True,2026-03-06,theaters,1007,744024,2026-03-06,744024,False,Magenta Light Studios,False,True,True
+Dolly-(2026),2026-03-06,Dolly-(2026),810,473909,2026-03-06,2026-03-06,True,2026-03-06,theaters,810,473909,2026-03-06,473909,False,IFC Entertainment Group,False,True,True
+Scream-7-(2026),2026-02-27,Scream-7-(2026),3540,63615172,2026-02-27,2026-02-27,True,2026-02-27,theaters,3540,63615172,2026-02-27,63615172,False,Paramount Pictures,False,True,True
+Twenty-One-Pilots-More-Than-We-Ever-Imagined-(2026-United-Kingdom),2026-02-27,Twenty-One-Pilots-More-Than-We-Ever-Imagined-(2026-United-Kingdom),836,3700000,2026-02-27,,True,2026-02-27,theaters,836,3700000,2026-02-27,3700000,False,,False,True,True
+Uma-Musume-Pretty-Derby-Beginning-of-a-New-Era-(2024-Japan),2026-02-27,Uma-Musume-Pretty-Derby-Beginning-of-a-New-Era-(2024-Japan),600,896382,2026-02-27,,True,2026-02-27,theaters,600,896382,2026-02-27,896382,False,GAGA Corporation,False,True,True
+I-Can-Only-Imagine-2-(2026),2026-02-20,I-Can-Only-Imagine-2-(2026),3105,7750583,2026-02-20,2026-02-20,True,2026-02-20,theaters,3105,7750583,2026-02-20,7750583,False,Lionsgate,False,True,True
+How-to-Make-a-Killing-(2026),2026-02-20,How-to-Make-a-Killing-(2026),1625,3488298,2026-02-20,2026-02-20,True,2026-02-20,theaters,1625,3488298,2026-02-20,3488298,False,A24,False,True,True
+EpiC-Elvis-Presley-in-Concert-(2026),2026-02-20,EpiC-Elvis-Presley-in-Concert-(2026),325,3215438,2026-02-20,2026-02-27,False,2026-02-20,theaters,325,3215438,2026-02-27,3505586,False,Neon,False,True,True
+Psycho-Killer-(2026),2026-02-20,Psycho-Killer-(2026),1100,1613435,2026-02-20,2026-02-20,True,2026-02-20,theaters,1100,1613435,2026-02-20,1613435,False,20th Century Studios,False,True,True
+2026-Oscar-Shorts-(2026),2026-02-20,2026-Oscar-Shorts-(2026),356,994913,2026-02-20,,True,2026-02-20,theaters,356,994913,2026-02-20,994913,False,Roadside Attractions,False,True,True
+Blades-of-the-Guardians-(2026-China),2026-02-20,Blades-of-the-Guardians-(2026-China),184,761881,,,True,2026-02-20,first_weekend,184,761881,2026-02-20,761881,False,Well Go USA,False,True,True
+Midwinter-Break-(2026-United-Kingdom),2026-02-20,Midwinter-Break-(2026-United-Kingdom),808,506765,2026-02-20,2026-02-20,True,2026-02-20,theaters,808,506765,2026-02-20,506765,False,Focus Features,False,True,True
+Wuthering-Heights-(2026),2026-02-13,Wuthering-Heights-(2026),3682,32801647,2026-02-13,2026-02-13,True,2026-02-13,theaters,3682,32801647,2026-02-13,32801647,False,Warner Bros.,False,True,True
+GOAT-(2026),2026-02-13,GOAT-(2026),3863,27202138,2026-02-13,2026-02-13,True,2026-02-13,theaters,3863,27202138,2026-02-13,27202138,False,Sony Pictures,False,True,True
+Crime-101-(2026),2026-02-13,Crime-101-(2026),3161,14251834,2026-02-13,2026-02-13,True,2026-02-13,theaters,3161,14251834,2026-02-13,14251834,False,Amazon MGM Studios,False,True,True
+Good-Luck-Have-Fun-Dont-Die-(2026),2026-02-13,Good-Luck-Have-Fun-Dont-Die-(2026),1610,3644275,2026-02-13,2026-02-13,True,2026-02-13,theaters,1610,3644275,2026-02-13,3644275,False,Briarcliff Entertainment,False,True,True
+Nirvanna-the-Band-the-Show-the-Movie-(2026-Canada),2026-02-13,Nirvanna-the-Band-the-Show-the-Movie-(2026-Canada),365,1255889,2026-02-13,,True,2026-02-13,theaters,365,1255889,2026-02-13,1255889,False,Neon,False,True,True
+Cold-Storage-(2026),2026-02-13,Cold-Storage-(2026),1041,966446,2026-02-13,2026-02-13,True,2026-02-13,theaters,1041,966446,2026-02-13,966446,False,Samuel Goldwyn Films,False,True,True
+Solo-Mio-(2026),2026-02-06,Solo-Mio-(2026),3052,7001169,2026-02-06,2026-02-06,True,2026-02-06,theaters,3052,7001169,2026-02-06,7001169,False,Angel Studios,False,True,True
+Stray-Kids-The-DominATE-experience-(2026-South-Korea),2026-02-06,Stray-Kids-The-DominATE-experience-(2026-South-Korea),1724,5710133,2026-02-06,2026-02-06,True,2026-02-06,theaters,1724,5710133,2026-02-06,5710133,False,Bleecker Street,False,True,True
+Dracula-A-Love-Tale-(2025-France),2026-02-06,Dracula-A-Love-Tale-(2025-France),2050,4400264,2026-02-06,2026-02-06,True,2026-02-06,theaters,2050,4400264,2026-02-06,4400264,False,Vertical Entertainment,False,True,True
+Strangers-The-Chapter-3-(2026),2026-02-06,Strangers-The-Chapter-3-(2026),2565,3472554,2026-02-06,2026-02-06,True,2026-02-06,theaters,2565,3472554,2026-02-06,3472554,False,Lionsgate,False,True,True
+Whistle-(2026-Canada),2026-02-06,Whistle-(2026-Canada),1200,705080,2026-02-06,2026-02-06,True,2026-02-06,theaters,1200,705080,2026-02-06,705080,False,IFC Entertainment Group,False,True,True
+Bendito-Corazon-(2026-Mexico),2026-02-06,Bendito-Corazon-(2026-Mexico),23,469000,2026-02-20,,False,2026-02-20,theaters,455,942000,2026-02-20,942000,True,Million Dollar Cinema Studios,False,True,True
+Pillion-(2025-United-Kingdom),2026-02-06,Pillion-(2025-United-Kingdom),4,241769,2026-02-27,,False,2026-02-27,theaters,357,701516,2026-02-27,701516,True,A24,False,True,True
+Send-Help-(2026),2026-01-30,Send-Help-(2026),3475,19102299,2026-01-30,2026-01-30,True,2026-01-30,theaters,3475,19102299,2026-01-30,19102299,False,20th Century Studios,False,True,True
+Iron-Lung-(2026),2026-01-30,Iron-Lung-(2026),3015,18190786,2026-01-30,2026-01-30,True,2026-01-30,theaters,3015,18190786,2026-01-30,18190786,False,Markiplier Studios,False,True,True
+Melania-(2026),2026-01-30,Melania-(2026),1778,7161605,2026-01-30,2026-01-30,True,2026-01-30,theaters,1778,7161605,2026-01-30,7161605,False,Amazon MGM Studios,False,True,True
+Shelter-(2026),2026-01-30,Shelter-(2026),2726,5531028,2026-01-30,2026-01-30,True,2026-01-30,theaters,2726,5531028,2026-01-30,5531028,False,Black Bear Pictures,False,True,True
+Back-to-the-Past-(2025-Hong-Kong),2026-01-30,Back-to-the-Past-(2025-Hong-Kong),64,694790,,,True,2026-01-30,first_weekend,64,694790,2026-01-30,694790,False,Well Go USA,False,True,True
+Moment-The-(2026),2026-01-30,Moment-The-(2026),4,427960,2026-02-06,2026-02-13,False,2026-02-06,theaters,581,1630399,2026-02-06,1630399,True,A24,False,True,True
+Mercy-(2026),2026-01-23,Mercy-(2026),3468,10809178,2026-01-23,2026-01-23,True,2026-01-23,theaters,3468,10809178,2026-01-23,10809178,False,Amazon MGM Studios,False,True,True
+Return-to-Silent-Hill-(2026-France),2026-01-23,Return-to-Silent-Hill-(2026-France),2000,3252000,2026-01-23,2026-01-23,True,2026-01-23,theaters,2000,3252000,2026-01-23,3252000,False,Iconic Releasing,False,True,True
+Clika-(2026),2026-01-23,Clika-(2026),522,1260933,2026-01-23,,True,2026-01-23,theaters,522,1260933,2026-01-23,1260933,False,Sony Pictures,False,True,True
+Standout-The-Ben-Kjar-Story-(2026),2026-01-23,Standout-The-Ben-Kjar-Story-(2026),92,150975,,,True,2026-01-23,first_weekend,92,150975,2026-01-23,150975,False,Angel Studios,False,True,True
+28-Years-Later-The-Bone-Temple-(2026),2026-01-16,28-Years-Later-The-Bone-Temple-(2026),3506,12521327,2026-01-16,2026-01-16,True,2026-01-16,theaters,3506,12521327,2026-01-16,12521327,False,Sony Pictures,False,True,True
+Charlie-the-Wonderdog-(2026-Canada),2026-01-16,Charlie-the-Wonderdog-(2026-Canada),1230,781550,2026-01-16,2026-01-16,True,2026-01-16,theaters,1230,781550,2026-01-16,781550,False,Viva Pictures,False,True,True
+All-You-Need-Is-Kill-(2026-Japan),2026-01-16,All-You-Need-Is-Kill-(2026-Japan),768,420242,2026-01-16,2026-01-16,True,2026-01-16,theaters,768,420242,2026-01-16,420242,False,GKIDS,False,True,True
+Vie-privee-(2025-France),2026-01-16,Vie-privee-(2025-France),5,66912,2026-01-30,,False,2026-01-30,theaters,420,343410,2026-01-30,343410,True,Sony Pictures Classics,False,True,True
+Primate-(2026),2026-01-09,Primate-(2026),2964,11155908,2026-01-09,2026-01-09,True,2026-01-09,theaters,2964,11155908,2026-01-09,11155908,False,Paramount Pictures,False,True,True
+Greenland-2-Migration-(2026),2026-01-09,Greenland-2-Migration-(2026),2710,8401148,2026-01-09,2026-01-09,True,2026-01-09,theaters,2710,8401148,2026-01-09,8401148,False,Lionsgate,False,True,True
+RajaSaab-The-(2026-India),2026-01-09,RajaSaab-The-(2026-India),620,2300000,2026-01-09,2026-01-09,True,2026-01-09,theaters,620,2300000,2026-01-09,2300000,False,Prathyangira Cinemas,False,True,True
+I-Was-a-Stranger-(2025-Jordan),2026-01-09,I-Was-a-Stranger-(2025-Jordan),1400,1199400,2026-01-09,2026-01-09,True,2026-01-09,theaters,1400,1199400,2026-01-09,1199400,False,Angel Studios,False,True,True
+All-Thats-Left-Of-You-(2025-Occupied-Palestinian-Territory),2026-01-09,All-Thats-Left-Of-You-(2025-Occupied-Palestinian-Territory),2,51847,,,True,2026-01-09,first_weekend,2,51847,2026-01-16,95243,False,Watermelon Pictures,False,True,True
+We-Bury-the-Dead-(2026-Australia),2026-01-02,We-Bury-the-Dead-(2026-Australia),1172,2502075,2026-01-02,,True,2026-01-02,theaters,1172,2502075,2026-01-02,2502075,False,Vertical Entertainment,False,True,True

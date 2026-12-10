@@ -16,6 +16,18 @@ What changes (columns not listed are kept as they are, in the same order):
                  tmdb_budget is used instead. budget_source says which one
                  ("the-numbers" or "tmdb"). budget_multiplier is domestic box
                  office / production budget.
+    Booking      Joined from WIDE_WEEKENDS_PATH (wide_weekends.csv, made by
+                 make_wide_weekends.py) on movie_key and chart_date, and put
+                 after inflation_adjusted_opening_weekend: booking_date (the
+                 weekend a theater would book the movie; chart_date stays the
+                 key), booking_rule, booking_theaters (theaters that weekend),
+                 inflation_adjusted_booking_weekend (that weekend's gross times
+                 the same yearly factor as the opening weekend, the factor of
+                 chart_date's year), opened_limited, distributor and pending
+                 (the movie may still expand, so booking_date isn't final). A
+                 movie with no row there gets blanks, and the summary says how
+                 many. Nothing is dropped here and the old opening weekend
+                 columns are kept.
     Theaters     theater_counts becomes opening_theaters, max_theaters and
                  avg_theater_run (weeks).
     One source   Where sources overlap, one column is kept, filled from the first
@@ -108,6 +120,7 @@ def data_file(name: str) -> Path:
 IS_SAMPLE_RUN = False  # True: read and write the sample files (data/sample_data/sample_<name>) instead of the real ones
 MOVIE_DATA_PATH = data_file("movie_data.csv")
 CLEANED_PATH = data_file("movie_data_cleaned.csv")
+WIDE_WEEKENDS_PATH = data_file("wide_weekends.csv")  # made by make_wide_weekends.py; joined for the booking_ columns
 REVIEW_LOG_PATH = data_file("match_review_log.csv")  # movies reviewed in fix_matches.py; never flagged
 WIDE_RELEASE_SHARE = 0.9  # opening theaters / max theaters at or above this counts as a wide release
 MIN_MOVIES_FOR_FACTOR = 5  # fewer wide releases than this in a year: use all of that year's movies
@@ -213,6 +226,18 @@ REQUIRED_COLUMNS = [
     "awards",
     "tmdb_budget",
     "tmdb_runtime",
+]
+
+WIDE_WEEKENDS_COLUMNS = [  # what wide_weekends.csv must have
+    "movie_key",
+    "chart_date",
+    "booking_date",
+    "booking_rule",
+    "wide_theaters",
+    "wide_gross",
+    "opened_limited",
+    "distributor",
+    "pending",
 ]
 
 MPA_RATINGS = ["NC-17", "PG-13", "PG", "G", "R"]  # longest first, so "PG-13" isn't read as "PG"
@@ -464,9 +489,42 @@ def reviewed_rows(df: pd.DataFrame, path: Path) -> pd.Series:
     return reviewed
 
 
-def clean(df: pd.DataFrame, reviewed: pd.Series | None = None) -> tuple[pd.DataFrame, pd.DataFrame, pd.Series]:
+def load_wide_weekends(path: Path) -> pd.DataFrame:
+    """wide_weekends.csv as text, one row per (movie_key, chart_date)."""
+    wide = pd.read_csv(path, dtype=str, keep_default_na=False, na_values=[""], encoding="utf-8-sig")
+    missing = [name for name in WIDE_WEEKENDS_COLUMNS if name not in wide.columns]
+    if missing:
+        sys.exit(f"{path.name} has no {', '.join(missing)} column(s). Rerun data/prep/make_wide_weekends.py.")
+    repeated = wide.duplicated(["movie_key", "chart_date"], keep=False)
+    if repeated.any():
+        sys.exit(f"{path.name} has {int(repeated.sum())} rows sharing a movie_key and chart_date. "
+                 f"Rerun data/prep/make_wide_weekends.py.")
+    return wide
+
+
+def booking_columns(df: pd.DataFrame, wide: pd.DataFrame, factor: pd.Series) -> dict[str, pd.Series]:
+    """The booking columns for each row of df, from the wide_weekends row with the same
+    movie_key and chart_date (blank when there is none)."""
+    joined = df[["movie_key", "chart_date"]].merge(wide, how="left", on=["movie_key", "chart_date"])
+    joined.index = df.index  # a left merge on unique keys keeps df's row order
+    flag = lambda name: joined[name].map({"True": True, "False": False}).astype("boolean")  # noqa: E731
+    return {
+        "booking_date": joined["booking_date"],
+        "booking_rule": joined["booking_rule"],
+        "booking_theaters": pd.to_numeric(joined["wide_theaters"], errors="coerce").astype("Int64"),
+        "inflation_adjusted_booking_weekend": (pd.to_numeric(joined["wide_gross"], errors="coerce")
+                                               * factor).round().astype("Int64"),
+        "opened_limited": flag("opened_limited"),
+        "distributor": joined["distributor"],
+        "pending": flag("pending"),
+    }
+
+
+def clean(df: pd.DataFrame, wide: pd.DataFrame, reviewed: pd.Series | None = None
+          ) -> tuple[pd.DataFrame, pd.DataFrame, pd.Series]:
     """Return (cleaned data, inflation factor per year, why each TMDB match looks wrong).
-    Movies marked in reviewed aren't flagged (their reason is "")."""
+    wide is wide_weekends.csv (see load_wide_weekends). Movies marked in reviewed aren't
+    flagged (their reason is "")."""
     opening = first_number(df["opening_weekend"])
     legs = first_number(df["legs"])
     adjusted_domestic = first_number(df["inflation_adjusted_domestic_box_office"])
@@ -516,7 +574,8 @@ def clean(df: pd.DataFrame, reviewed: pd.Series | None = None) -> tuple[pd.DataF
     replacements: dict[str, dict[str, pd.Series]] = {
         "scraped_at": {"still_in_release": still_in_release},
         "tmdb_id": {"tmdb_id": df["tmdb_id"], "tmdb_suspect_match": suspect != ""},
-        "opening_weekend": {"inflation_adjusted_opening_weekend": adjusted_opening.astype("Int64")},
+        "opening_weekend": {"inflation_adjusted_opening_weekend": adjusted_opening.astype("Int64"),
+                            **booking_columns(df, wide, factor)},
         "legs": {"legs": legs},
         "production_budget": {
             "inflation_adjusted_production_budget": adjusted_budget.astype("Int64"),
@@ -563,7 +622,7 @@ def print_summary(raw: pd.DataFrame, cleaned: pd.DataFrame, factors: pd.DataFram
     print(factors.to_string(float_format=lambda x: f"{x:.3f}"))
     missing = factors.index[factors["factor"].isna()].tolist()
     if missing:
-        print(f"WARNING: no factor for {', '.join(missing)}; their adjusted opening weekend and budget are blank.")
+        print(f"WARNING: no factor for {', '.join(missing)}; their adjusted opening weekend, booking weekend and budget are blank.")
 
     print("\nSource of each merged column (<NA> = no source had it):")
     for name in ("budget", "rating", "runtime", "genres", "countries", "languages", "companies"):
@@ -582,6 +641,14 @@ def print_summary(raw: pd.DataFrame, cleaned: pd.DataFrame, factors: pd.DataFram
     if unknown_languages:
         print(f"WARNING: languages with no code (left out of languages; add them to "
               f"data/prep/language_codes.py): {sorted(unknown_languages)}")
+    no_booking = int(cleaned["booking_date"].isna().sum())
+    if no_booking:
+        print(f"WARNING: {no_booking} movie(s) have no row in {WIDE_WEEKENDS_PATH.name} (booking columns blank). "
+              f"Rerun data/prep/make_wide_weekends.py.")
+    later = cleaned["booking_date"].notna() & (cleaned["booking_date"] != cleaned["chart_date"])
+    print(f"Booking weekend: {int(later.sum())} movie(s) booked after their first weekend, "
+          f"{int(cleaned['opened_limited'].sum())} opened limited, {int(cleaned['pending'].sum())} pending, "
+          f"{int(cleaned['inflation_adjusted_booking_weekend'].isna().sum())} with no booking weekend gross")
     print("Running time blank:", int(cleaned["running_time"].isna().sum()))
     print(f"Still in release (opened under {STILL_IN_RELEASE_WEEKS} weeks before scraping):",
           int(cleaned["still_in_release"].sum()))
@@ -598,6 +665,9 @@ def main() -> int:
         sys.exit(f"{MOVIE_DATA_PATH} not found. Run the import scripts first, or change MOVIE_DATA_PATH.")
     if MOVIE_DATA_PATH.resolve() == CLEANED_PATH.resolve():
         sys.exit("CLEANED_PATH must be a different file from MOVIE_DATA_PATH.")
+    if not WIDE_WEEKENDS_PATH.exists():
+        sys.exit(f"{WIDE_WEEKENDS_PATH} not found. Run data/prep/make_wide_weekends.py first "
+                 f"(it needs weekend_charts.csv and release_info.csv), or change WIDE_WEEKENDS_PATH.")
 
     raw = pd.read_csv(MOVIE_DATA_PATH, dtype=str, keep_default_na=False, na_values=[""], encoding="utf-8-sig")
     missing = [name for name in REQUIRED_COLUMNS if name not in raw.columns]
@@ -605,7 +675,7 @@ def main() -> int:
         sys.exit(f"{MOVIE_DATA_PATH.name} has no {', '.join(missing)} column(s).")
 
     reviewed = reviewed_rows(raw, REVIEW_LOG_PATH)
-    cleaned, factors, suspect = clean(raw, reviewed)
+    cleaned, factors, suspect = clean(raw, load_wide_weekends(WIDE_WEEKENDS_PATH), reviewed)
     CLEANED_PATH.parent.mkdir(parents=True, exist_ok=True)
     cleaned.to_csv(CLEANED_PATH, index=False, encoding="utf-8")  # replaces any earlier output
     print(f"Wrote {CLEANED_PATH}\n")
