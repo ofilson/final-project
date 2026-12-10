@@ -22,7 +22,8 @@ How a movie is matched and compared:
     Matching   by IMDb ID (Wikidata P345), so there is no title guessing.
     Currency   Wikidata's amount is converted to dollars with the World Bank's
                yearly average exchange rate (PA.NUS.FCRF) for the chart_date
-               year, or the nearest earlier year it has. Euro-area currencies
+               year, or the nearest earlier year it has, one request per
+               country (a long multi-country request sometimes gets a 400). Euro-area currencies
                from before the euro (francs, marks, ...) use their fixed euro
                rate. Taiwan isn't in the World Bank data ("no exchange rate").
     Several    preferred-rank Wikidata values are used when there are any;
@@ -34,16 +35,26 @@ status (review = True for the ones to look at):
                        or more off its dollar value: suggested_override is that
                        dollar value, inflation-adjusted like our budgets
     disagrees          Wikidata's budget is in dollars and ours is 2x or more off
-    no exchange rate   Wikidata's currency has no rate here
+    no exchange rate   Wikidata's currency has no rate here (Taiwan, or a
+                       World Bank request that failed; rerun to fill it in)
     wikidata too small Wikidata's budget is under MIN_WIKIDATA_USD (bad data;
-                       ignored, reviewed only if ours is big, as below)
+                       ignored, so the suspect checks below decide)
     agrees             within 2x (note says when ours is Wikidata's local
                        currency number read as dollars, which is harmless
                        within 2x)
     no wikidata budget the movie is on Wikidata without a budget
     not on wikidata    no Wikidata item has the IMDb ID
-Movies without a usable Wikidata budget are reviewed when their budget is
-BIG_FOREIGN_BUDGET or more and they aren't originally in English.
+
+suspect (also review = True): a foreign TMDB budget that Wikidata doesn't give
+in another currency (no Wikidata budget, or one in dollars, which may be copied
+from TMDB) is checked for size, from inputs only:
+    big for <language> films   above the LANGUAGE_PERCENTILE point of The
+                               Numbers' budgets (in dollars) for movies in the
+                               same original language; languages with fewer
+                               than MIN_LANGUAGE_MOVIES use all non-English ones
+    big for a N-theater        NARROW_BUDGET or more, opening in fewer than
+    opening                    NARROW_THEATERS theaters
+The limits per language are printed at the start.
 if_local_currency is our number read as the local currency of the first
 non-US production country, in dollars: what the budget would be if TMDB had
 the local amount.
@@ -83,16 +94,24 @@ MOVIE_DATA_PATH = data_file("movie_data.csv")
 REVIEW_PATH = data_file("budget_wikidata_review.csv")
 ONLY_FOREIGN_TMDB = True  # False: check every known budget, The Numbers' too
 DISAGREE_RATIO = 2.0  # ours / Wikidata's (in dollars) at or beyond this, either way, is a disagreement
-BIG_FOREIGN_BUDGET = 40_000_000  # inflation-adjusted; review a non-English movie this big when Wikidata can't confirm it
+REFRESH_RATES = False  # True: fetch every exchange rate again instead of using the cache (e.g. once a new year is out)
 MIN_WIKIDATA_USD = 10_000  # smaller Wikidata budgets are bad data (as make_final_dataset.py's MIN_TMDB_BUDGET)
+# Suspect checks, for budgets Wikidata doesn't give in another currency (all inflation-adjusted):
+LANGUAGE_PERCENTILE = 0.9  # "big for its language": above this share of The Numbers' budgets in the same language
+MIN_LANGUAGE_MOVIES = 10  # fewer The Numbers budgets in a language: compare with all non-English ones instead
+NARROW_BUDGET = 20_000_000  # "big for its release": this budget or more...
+NARROW_THEATERS = 600  # ...opening in fewer theaters (The Numbers' usual line for a wide release)
 # ------------------------------------------------------------------------------
 
 WIKIDATA_URL = "https://query.wikidata.org/sparql"
 WORLD_BANK_URL = "https://api.worldbank.org/v2/country/{countries}/indicator/PA.NUS.FCRF"
 HEADERS = {"User-Agent": "final-project-budget-check/0.1 (box office research; python requests)"}
 BATCH_SIZE = 200  # IMDb IDs per Wikidata query
-TIMEOUT_SECONDS = 90
+TIMEOUT_SECONDS = 90  # Wikidata queries can be slow
+WORLD_BANK_TIMEOUT = 20
+RATES_CACHE_PATH = DATA_DIR / "import" / "cache" / "world_bank_rates.json"  # gitignored with the other caches
 REQUEST_DELAY = 1.0  # seconds between Wikidata queries
+WORLD_BANK_DELAY = 0.2  # seconds between World Bank requests
 MAX_RETRIES = 4
 
 # ISO 4217 code -> World Bank country code whose rate is used.
@@ -150,24 +169,36 @@ def items(cell) -> list:
 
 
 def money(amount: float) -> str:
-    return "" if amount is None or pd.isna(amount) else f"${amount / 1e6:,.1f}M"
+    if amount is None or pd.isna(amount):
+        return ""
+    return f"${amount / 1e6:,.1f}M" if amount >= 100_000 else f"${amount:,.0f}"
 
 
-def get(session: requests.Session, url: str, params: dict) -> dict:
+class RequestFailed(Exception):
+    pass
+
+
+def get(session: requests.Session, url: str, params: dict, retry_statuses: set[int] = frozenset(),
+        timeout: float = TIMEOUT_SECONDS) -> object:
+    """The JSON response, retrying rate limits, server errors, dropped connections and
+    retry_statuses. Raises RequestFailed after MAX_RETRIES attempts."""
+    problem = ""
     for attempt in range(1, MAX_RETRIES + 1):
         try:
-            response = session.get(url, params=params, headers=HEADERS, timeout=TIMEOUT_SECONDS)
-            if response.status_code == 429 or response.status_code >= 500:
-                wait = int(response.headers.get("Retry-After", 0) or 0) or 5 * attempt
-                print(f"  {response.status_code} from {url}, waiting {wait}s")
-                time.sleep(min(wait, 120))
-                continue
-            response.raise_for_status()
-            return response.json()
+            response = session.get(url, params=params, headers=HEADERS, timeout=timeout)
         except (requests.ConnectionError, requests.Timeout) as error:
-            print(f"  {type(error).__name__} from {url}, retrying")
-            time.sleep(5 * attempt)
-    sys.exit(f"{url} failed {MAX_RETRIES} times. Rerun later.")
+            problem = type(error).__name__
+        else:
+            if response.ok:
+                return response.json()
+            problem = f"{response.status_code}: {response.text[:200].strip()}"
+            if not (response.status_code == 429 or response.status_code >= 500
+                    or response.status_code in retry_statuses):
+                break
+        wait = 5 * attempt
+        print(f"  {problem.splitlines()[0] if problem else 'error'} ({url}), retrying in {wait}s")
+        time.sleep(wait)
+    raise RequestFailed(f"{url} failed: {problem}")
 
 
 # --- Wikidata -----------------------------------------------------------------
@@ -198,7 +229,10 @@ def wikidata_budgets(imdb_ids: list[str]) -> tuple[set[str], dict[str, list[dict
     for number, batch in enumerate(batches, 1):
         print(f"Wikidata query {number}/{len(batches)} ({len(batch)} IMDb IDs)")
         values = " ".join(f'"{imdb_id}"' for imdb_id in batch)
-        data = get(session, WIKIDATA_URL, {"query": QUERY % values, "format": "json"})
+        try:
+            data = get(session, WIKIDATA_URL, {"query": QUERY % values, "format": "json"})
+        except RequestFailed as error:
+            sys.exit(f"{error}\nRerun later.")
         for row in data["results"]["bindings"]:
             imdb_id = row["imdb"]["value"]
             found.add(imdb_id)
@@ -222,17 +256,47 @@ def wikidata_budgets(imdb_ids: list[str]) -> tuple[set[str], dict[str, list[dict
 class Rates:
     """Local currency units per US dollar, yearly averages from the World Bank."""
 
-    def __init__(self, first_year: int, last_year: int):
-        countries = sorted(set(WORLD_BANK_COUNTRY.values()))
-        url = WORLD_BANK_URL.format(countries=";".join(countries))
-        print(f"World Bank exchange rates {first_year}-{last_year} ({len(countries)} countries)")
-        data = get(requests.Session(), url, {"date": f"{first_year}:{last_year}", "format": "json",
-                                             "per_page": 20000})
-        self.by_country: dict[str, dict[int, float]] = {}
-        for row in data[1] if len(data) > 1 and data[1] else []:
-            if row["value"]:
-                code = row["country"]["id"]
-                self.by_country.setdefault(code, {})[int(row["date"])] = float(row["value"])
+    def __init__(self, first_year: int, last_year: int, codes: set[str]):
+        """Rates for the currencies in codes. One request per country: the API sometimes
+        rejects (400) long multi-country requests. Rates are cached in RATES_CACHE_PATH;
+        a country is fetched again when its cached years don't cover first_year-last_year
+        or REFRESH_RATES is True. A country that still fails is skipped with a warning;
+        its currency then has no rate ("no exchange rate")."""
+        codes = {"EUR" if code in EURO_LEGACY else code for code in codes}
+        countries = sorted({WORLD_BANK_COUNTRY[code] for code in codes if code in WORLD_BANK_COUNTRY})
+        cache = {}
+        if RATES_CACHE_PATH.exists() and not REFRESH_RATES:
+            cache = json.loads(RATES_CACHE_PATH.read_text(encoding="utf-8"))
+        covered = lambda c: c in cache and cache[c]["first"] <= first_year and cache[c]["last"] >= last_year  # noqa: E731
+        to_fetch = [country for country in countries if not covered(country)]
+        print(f"World Bank exchange rates {first_year}-{last_year}: {len(countries)} countries, "
+              f"{len(to_fetch)} to fetch ({len(countries) - len(to_fetch)} cached)")
+        session = requests.Session()
+        self.by_country: dict[str, dict[int, float]] = {
+            country: {int(year): rate for year, rate in cache[country]["rates"].items()}
+            for country in countries if covered(country)}
+        failed = []
+        for country in to_fetch:
+            params = {"date": f"{first_year}:{last_year}", "format": "json", "per_page": 1000}
+            try:
+                data = get(session, WORLD_BANK_URL.format(countries=country), params, retry_statuses={400},
+                           timeout=WORLD_BANK_TIMEOUT)
+            except RequestFailed as error:
+                failed.append(country)
+                print(f"  WARNING: {error}")
+                continue
+            if not isinstance(data, list) or len(data) < 2 or not data[1]:
+                failed.append(country)  # e.g. [{"message": [...]}] for an unknown country or no data
+                continue
+            rates = {int(row["date"]): float(row["value"]) for row in data[1] if row["value"]}
+            self.by_country[country] = rates
+            cache[country] = {"first": first_year, "last": last_year, "rates": rates}
+            time.sleep(WORLD_BANK_DELAY)
+        if to_fetch:
+            RATES_CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
+            RATES_CACHE_PATH.write_text(json.dumps(cache, indent=1), encoding="utf-8")
+        if failed:
+            print(f"  WARNING: no rates for {', '.join(failed)}; rerun later to fill them in.")
 
     def per_usd(self, code: str, year: int) -> tuple[float | None, int | None]:
         """(units of code per dollar, the year of the rate used), or (None, None)."""
@@ -261,7 +325,36 @@ def local_currency(countries_cell, year: int) -> str | None:
 
 # --- Checks ---------------------------------------------------------------------
 
-def load() -> pd.DataFrame:
+def language_references(df: pd.DataFrame) -> tuple[dict[str, float], float, pd.DataFrame]:
+    """(language -> the LANGUAGE_PERCENTILE budget of its The Numbers movies, the same for
+    all non-English ones, a table to print). The Numbers' budgets are in dollars, so they
+    show how big a film in that language usually is."""
+    numbers = df[(df["budget_source"] == "the-numbers") & df["budget_missing"].str.lower().ne("true")]
+    budget = pd.to_numeric(numbers["inflation_adjusted_production_budget"], errors="coerce")
+    foreign = numbers["tmdb_original_language"] != "en"
+    overall = float(budget[foreign].quantile(LANGUAGE_PERCENTILE)) if foreign.any() else math.inf
+    grouped = budget[foreign].groupby(numbers.loc[foreign, "tmdb_original_language"])
+    table = pd.DataFrame({"movies": grouped.size(), "limit": grouped.quantile(LANGUAGE_PERCENTILE)})
+    by_language = table.loc[table["movies"] >= MIN_LANGUAGE_MOVIES, "limit"].to_dict()
+    return by_language, overall, table.sort_values("movies", ascending=False)
+
+
+def suspect_reasons(movie: pd.Series, by_language: dict[str, float], overall: float) -> str:
+    """Why a budget looks too big, from inputs only (budget, language, opening theaters)."""
+    reasons = []
+    budget, language = movie["our_adjusted_budget"], movie["tmdb_original_language"]
+    limit = by_language.get(language, overall)
+    if budget > limit:
+        which = language if language in by_language else "non-English"
+        reasons.append(f"big for {which} films (over {money(limit)})")
+    theaters = pd.to_numeric(movie["opening_theaters"], errors="coerce")
+    if budget >= NARROW_BUDGET and theaters < NARROW_THEATERS:
+        reasons.append(f"big for a {int(theaters)}-theater opening")
+    return "; ".join(reasons)
+
+
+def load() -> tuple[pd.DataFrame, pd.DataFrame]:
+    """(the movies to check, every movie in final_dataset.csv)."""
     for path in (FINAL_PATH, MOVIE_DATA_PATH):
         if not path.exists():
             sys.exit(f"{path} not found. Run the pipeline up to make_final_dataset.py first (README.md).")
@@ -281,7 +374,7 @@ def load() -> pd.DataFrame:
     checked = df[known & df["our_budget"].gt(0)].copy()
     print(f"Read {FINAL_PATH}: {len(df):,} movies, {len(checked):,} budgets to check "
           f"({'foreign TMDB only' if ONLY_FOREIGN_TMDB else 'every known budget'})")
-    return checked
+    return checked, df
 
 
 def check(movie: pd.Series, found: set[str], budgets: dict[str, list[dict]], rates: Rates) -> dict:
@@ -339,25 +432,42 @@ def check(movie: pd.Series, found: set[str], budgets: dict[str, list[dict]], rat
 
 
 def main() -> int:
-    movies = load()
+    movies, every_movie = load()
     if movies.empty:
         print("Nothing to check.")
         return 0
+    by_language, overall, table = language_references(every_movie)
+    print(f"\nSuspect limits: the {LANGUAGE_PERCENTILE:.0%} point of The Numbers' budgets per original language "
+          f"(languages with under {MIN_LANGUAGE_MOVIES} movies use the non-English one, {money(overall)}):")
+    print(table.assign(limit=table["limit"].map(money)).head(15).to_string())
+    if table["movies"].sum() < MIN_LANGUAGE_MOVIES:
+        print(f"  WARNING: only {table['movies'].sum()} non-English The Numbers budgets; the limit is unreliable.")
     imdb_ids = sorted({i for i in movies["imdb_id"] if re.fullmatch(r"tt\d+", i)})
     found, budgets = wikidata_budgets(imdb_ids)
-    rates = Rates(int(movies["year"].min()) - 1, int(movies["year"].max()))
+    codes = {value["code"] for values in budgets.values() for value in values if value["code"]}
+    codes |= {local_currency(movie["countries"], movie["year"]) for _, movie in movies.iterrows()} - {None}
+    rates = Rates(int(movies["year"].min()) - 1, int(movies["year"].max()), codes)
 
     results = pd.DataFrame([check(movie, found, budgets, rates) for _, movie in movies.iterrows()],
                            index=movies.index)
     out = movies[["chart_date", "movie_name", "tmdb_original_title", "tmdb_original_language", "countries",
                   "opening_theaters", "budget_source", "our_budget", "our_adjusted_budget"]].join(results)
     out = out.join(movies[["imdb_id", "tmdb_id"]])
-    no_confirmation = out["status"].isin(["no wikidata budget", "not on wikidata", "wikidata too small"])
-    big_foreign = (out["our_adjusted_budget"] >= BIG_FOREIGN_BUDGET) & (out["tmdb_original_language"] != "en")
-    out.insert(0, "review", out["status"].isin(REVIEW_STATUSES) | (no_confirmation & big_foreign))
+    # Wikidata giving the budget in another currency settles it (agrees or currency). Otherwise
+    # (no Wikidata budget, or one in dollars that may be copied from TMDB) a foreign TMDB
+    # budget is checked for size.
+    currency_given = out["wikidata_currency"].ne("") & out["wikidata_currency"].ne(USD) & out["status"].isin(
+        ["agrees", "currency"])
+    unsettled = (out["budget_source"] == "tmdb") & (out["tmdb_original_language"] != "en") & ~currency_given
+    out["suspect"] = ""
+    out.loc[unsettled, "suspect"] = [suspect_reasons(movie, by_language, overall)
+                                     for _, movie in out[unsettled].iterrows()]
+    out.insert(0, "review", out["status"].isin(REVIEW_STATUSES) | out["suspect"].ne(""))
     order = {"currency": 0, "disagrees": 1, "no exchange rate": 2}
     out = out.assign(_order=out["status"].map(order).fillna(9)).sort_values(
         ["review", "_order", "our_adjusted_budget"], ascending=[False, True, False]).drop(columns="_order")
+    out = out[[c for c in out.columns if c != "suspect"][:3] + ["suspect"]
+              + [c for c in out.columns if c != "suspect"][3:]]
     for column in ["our_budget", "our_adjusted_budget", "wikidata_budget", "wikidata_usd", "suggested_override",
                    "rate_year"]:
         out[column] = pd.to_numeric(out[column], errors="coerce").round().astype("Int64")
@@ -371,8 +481,9 @@ def main() -> int:
         wikidata = (f"Wikidata {row['wikidata_budget']:,} {row['wikidata_currency']}"
                     if pd.notna(row["wikidata_budget"]) else row["status"])
         local = f"; as {row['if_local_currency']}" if row["if_local_currency"] else ""
+        suspect = f"; suspect: {row['suspect']}" if row["suspect"] else ""
         print(f"  {row['chart_date']}  {row['movie_name']}  ours {money(row['our_adjusted_budget'])}  "
-              f"[{row['status']}] {wikidata}{local}  ({row['tmdb_original_language']}; "
+              f"[{row['status']}] {wikidata}{local}{suspect}  ({row['tmdb_original_language']}; "
               f"{row['opening_theaters']} theaters)")
     currency = out[out["status"] == "currency"]
     if not currency.empty:
