@@ -70,11 +70,11 @@ Notes on the steps:
 - **4.** Adds the booking columns from `wide_weekends.csv` next to the opening weekend ones
   (`booking_date`, `booking_rule`, `booking_theaters`, `inflation_adjusted_booking_weekend`, `opened_limited`,
   `distributor`, `pending`). Run step 2c first; a movie missing from it gets blanks and a warning.
+- **5.** Lists the movies step 4 flagged as possible wrong matches. Fill in the fixes, rerun this
+  script, then rerun step 4.
 - **6.** Drops movies without a critic score or booking weekend gross, pending movies and re-entries, and fills
   blanks. Distributors become a list (`distributors`); `data/prep/distributor_aliases.csv` merges renamed ones and
   splits co-releases.
-- **5.** Lists the movies step 4 flagged as possible wrong matches. Fill in the fixes, rerun this
-  script, then rerun step 4.
 - **7.** `MODEL` picks `"hgb"` (gradient boosting, gen 2) or `"tree"` (the gen 1 decision tree). The box
   office model predicts opening weekend. Set `RUN_NOTE` to say what changed; each real-data run adds a
   row to `modeling/results/`, which is committed.
