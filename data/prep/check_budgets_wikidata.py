@@ -23,17 +23,23 @@ How a movie is matched and compared:
     Currency   Wikidata's amount is converted to dollars with the World Bank's
                yearly average exchange rate (PA.NUS.FCRF) for the chart_date
                year, or the nearest earlier year it has, one request per
-               country (a long multi-country request sometimes gets a 400). Euro-area currencies
-               from before the euro (francs, marks, ...) use their fixed euro
-               rate. Taiwan isn't in the World Bank data ("no exchange rate").
+               country (a long multi-country request sometimes gets a 400).
+               Euro-area currencies from before the euro (francs, marks, ...)
+               use their fixed euro rate. Taiwan isn't in the World Bank data
+               ("no exchange rate").
     Several    preferred-rank Wikidata values are used when there are any;
     values     of those, the one closest to our budget. All are listed in
                wikidata_all.
 
-status (review = True for the ones to look at):
+status:
     currency           Wikidata's budget is in another currency and ours is 2x
                        or more off its dollar value: suggested_override is that
-                       dollar value, inflation-adjusted like our budgets
+                       dollar value, inflation-adjusted like our budgets. The
+                       note says whether TMDB has the local number as dollars,
+                       or is too high or too low.
+    wikidata too big   as currency, but Wikidata's dollar value is above every
+                       non-English The Numbers budget (likely a typo, e.g. extra
+                       zeros): no suggestion
     disagrees          Wikidata's budget is in dollars and ours is 2x or more off
     no exchange rate   Wikidata's currency has no rate here (Taiwan, or a
                        World Bank request that failed; rerun to fill it in)
@@ -45,9 +51,9 @@ status (review = True for the ones to look at):
     no wikidata budget the movie is on Wikidata without a budget
     not on wikidata    no Wikidata item has the IMDb ID
 
-suspect (also review = True): a foreign TMDB budget that Wikidata doesn't give
-in another currency (no Wikidata budget, or one in dollars, which may be copied
-from TMDB) is checked for size, from inputs only:
+suspect: a foreign TMDB budget that Wikidata doesn't give in another currency
+(no Wikidata budget, or one in dollars, which may be copied from TMDB) is
+checked for size, from inputs only:
     big for <language> films   above the LANGUAGE_PERCENTILE point of The
                                Numbers' budgets (in dollars) for movies in the
                                same original language; languages with fewer
@@ -55,9 +61,24 @@ from TMDB) is checked for size, from inputs only:
     big for a N-theater        NARROW_BUDGET or more, opening in fewer than
     opening                    NARROW_THEATERS theaters
 The limits per language are printed at the start.
-if_local_currency is our number read as the local currency of the first
-non-US production country, in dollars: what the budget would be if TMDB had
-the local amount.
+
+if_local_currency is our number read as the local currency, in dollars: what
+the budget would be if TMDB had the local amount. The local currency is the
+film's language's country among its production countries (Hindi -> India,
+Norwegian -> Norway, ...), else that language's main country, else the first
+non-US production country.
+currency_possible is False when a currency mistake is ruled out or wouldn't
+matter: the local currency is within DISAGREE_RATIO of the dollar (euro, pound,
+...), or reading our number as local currency gives under MIN_LOCAL_BUDGET
+(a Hindi film's $30M as rupees would be $0.4M: TMDB's number is already in
+dollars). True when it's possible or the currency is unknown.
+
+review (rows sorted by it):
+    high   status currency, wikidata too big, disagrees or no exchange rate; or
+           suspect with currency_possible
+    low    suspect, but currency_possible is False: only the size is in
+           question (e.g. a reported budget that may be inflated)
+    blank  nothing to check
 
 Fixes go in budget_overrides.csv (chart_date, movie_name, budget, note;
 budget in inflation-adjusted dollars, blank = unknown), then rerun
@@ -101,6 +122,7 @@ LANGUAGE_PERCENTILE = 0.9  # "big for its language": above this share of The Num
 MIN_LANGUAGE_MOVIES = 10  # fewer The Numbers budgets in a language: compare with all non-English ones instead
 NARROW_BUDGET = 20_000_000  # "big for its release": this budget or more...
 NARROW_THEATERS = 600  # ...opening in fewer theaters (The Numbers' usual line for a wide release)
+MIN_LOCAL_BUDGET = 1_000_000  # inflation-adjusted; our number read as local currency below this rules a mix-up out
 # ------------------------------------------------------------------------------
 
 WIKIDATA_URL = "https://query.wikidata.org/sparql"
@@ -143,7 +165,21 @@ COUNTRY_CURRENCY = {
     "Vietnam": "VND", "Philippines": "PHP", "Indonesia": "IDR", "Malaysia": "MYR", "Singapore": "SGD",
     "France": "EUR", "Germany": "EUR", "Italy": "EUR", "Spain": "EUR", "Netherlands": "EUR",
     "Belgium": "EUR", "Austria": "EUR", "Finland": "EUR", "Portugal": "EUR", "Ireland": "EUR",
-    "Greece": "EUR", "Luxembourg": "EUR",
+    "Greece": "EUR", "Luxembourg": "EUR", "Taiwan": "TWD",
+}
+# TMDB original language -> its countries, main one first (for the local currency).
+LANGUAGE_COUNTRIES = {
+    "hi": ["India"], "te": ["India"], "ta": ["India"], "ml": ["India"], "kn": ["India"], "bn": ["India", "Bangladesh"],
+    "mr": ["India"], "pa": ["India", "Pakistan"], "gu": ["India"], "ur": ["Pakistan", "India"],
+    "zh": ["China", "Hong Kong", "Taiwan"], "cn": ["Hong Kong", "China"], "ja": ["Japan"], "ko": ["South Korea"],
+    "th": ["Thailand"], "vi": ["Vietnam"], "id": ["Indonesia"], "ms": ["Malaysia"], "tl": ["Philippines"],
+    "fr": ["France", "Belgium", "Canada", "Switzerland"], "de": ["Germany", "Austria", "Switzerland"],
+    "it": ["Italy"], "es": ["Spain", "Mexico", "Argentina", "Chile", "Colombia", "Peru"],
+    "pt": ["Brazil", "Portugal"], "nl": ["Netherlands", "Belgium"], "da": ["Denmark"], "no": ["Norway"],
+    "nb": ["Norway"], "sv": ["Sweden"], "fi": ["Finland"], "is": ["Iceland"], "pl": ["Poland"],
+    "cs": ["Czech Republic"], "hu": ["Hungary"], "ro": ["Romania"], "ru": ["Russia"], "uk": ["Ukraine"],
+    "tr": ["Turkey"], "el": ["Greece"], "he": ["Israel"], "fa": ["Iran"], "ar": ["Egypt", "Saudi Arabia",
+    "United Arab Emirates"], "ga": ["Ireland"], "ne": ["Nepal"], "si": ["Sri Lanka"],
 }
 PRE_EURO = {
     "France": "FRF", "Germany": "DEM", "Italy": "ITL", "Spain": "ESP", "Netherlands": "NLG",
@@ -151,7 +187,7 @@ PRE_EURO = {
     "Greece": "GRD",
 }
 USD = "USD"
-REVIEW_STATUSES = {"currency", "disagrees", "no exchange rate"}
+REVIEW_STATUSES = {"currency", "wikidata too big", "disagrees", "no exchange rate"}
 
 
 def first_number(series: pd.Series) -> pd.Series:
@@ -313,30 +349,36 @@ class Rates:
         return years[used], used
 
 
-def local_currency(countries_cell, year: int) -> str | None:
-    for country in items(countries_cell):
-        if country == "United States":
-            continue
-        if year < EURO_CASH_YEAR and country in PRE_EURO:
-            return PRE_EURO[country]
-        return COUNTRY_CURRENCY.get(country)
-    return None
+def local_currency(countries_cell, language: str, year: int) -> str | None:
+    """The currency a local-currency TMDB budget would be in: the language's country among
+    the production countries, else the language's main country, else the first non-US
+    production country."""
+    countries = [c for c in items(countries_cell) if c != "United States"]
+    candidates = LANGUAGE_COUNTRIES.get(language, [])
+    country = next((c for c in candidates if c in countries), None)
+    country = country or (candidates[0] if candidates else next(iter(countries), None))
+    if country is None:
+        return None
+    if year < EURO_CASH_YEAR and country in PRE_EURO:
+        return PRE_EURO[country]
+    return COUNTRY_CURRENCY.get(country)
 
 
 # --- Checks ---------------------------------------------------------------------
 
-def language_references(df: pd.DataFrame) -> tuple[dict[str, float], float, pd.DataFrame]:
+def language_references(df: pd.DataFrame) -> tuple[dict[str, float], float, float, pd.DataFrame]:
     """(language -> the LANGUAGE_PERCENTILE budget of its The Numbers movies, the same for
-    all non-English ones, a table to print). The Numbers' budgets are in dollars, so they
-    show how big a film in that language usually is."""
+    all non-English ones, the largest non-English one, a table to print). The Numbers'
+    budgets are in dollars, so they show how big a film in that language usually is."""
     numbers = df[(df["budget_source"] == "the-numbers") & df["budget_missing"].str.lower().ne("true")]
     budget = pd.to_numeric(numbers["inflation_adjusted_production_budget"], errors="coerce")
     foreign = numbers["tmdb_original_language"] != "en"
     overall = float(budget[foreign].quantile(LANGUAGE_PERCENTILE)) if foreign.any() else math.inf
+    ceiling = float(budget[foreign].max()) if foreign.any() else math.inf
     grouped = budget[foreign].groupby(numbers.loc[foreign, "tmdb_original_language"])
     table = pd.DataFrame({"movies": grouped.size(), "limit": grouped.quantile(LANGUAGE_PERCENTILE)})
     by_language = table.loc[table["movies"] >= MIN_LANGUAGE_MOVIES, "limit"].to_dict()
-    return by_language, overall, table.sort_values("movies", ascending=False)
+    return by_language, overall, ceiling, table.sort_values("movies", ascending=False)
 
 
 def suspect_reasons(movie: pd.Series, by_language: dict[str, float], overall: float) -> str:
@@ -377,19 +419,25 @@ def load() -> tuple[pd.DataFrame, pd.DataFrame]:
     return checked, df
 
 
-def check(movie: pd.Series, found: set[str], budgets: dict[str, list[dict]], rates: Rates) -> dict:
+def check(movie: pd.Series, found: set[str], budgets: dict[str, list[dict]], rates: Rates,
+          ceiling: float) -> dict:
     ours, adjusted, year = movie["our_budget"], movie["our_adjusted_budget"], movie["year"]
     factor = adjusted / ours  # the inflation factor make_final_dataset.py's budget carries
     out = {"status": "", "wikidata_budget": None, "wikidata_currency": "", "wikidata_usd": None,
            "rate_year": None, "ratio": None, "suggested_override": None, "wikidata_all": "",
            "wikidata_url": "", "note": ""}
 
-    local = local_currency(movie["countries"], year)
-    if local and local != USD:
+    local = local_currency(movie["countries"], movie["tmdb_original_language"], year)
+    out["if_local_currency"], out["currency_possible"] = "", True
+    if local == USD:
+        out["currency_possible"] = False
+    elif local:
         rate, _ = rates.per_usd(local, year)
-        out["if_local_currency"] = f"{local}: {money(adjusted / rate)}" if rate else f"{local}: no rate"
-    else:
-        out["if_local_currency"] = ""
+        if rate:
+            out["if_local_currency"] = f"{local}: {money(adjusted / rate)}"
+            out["currency_possible"] = rate >= DISAGREE_RATIO and adjusted / rate >= MIN_LOCAL_BUDGET
+        else:
+            out["if_local_currency"] = f"{local}: no rate"
 
     imdb_id = movie["imdb_id"]
     values = budgets.get(imdb_id, [])
@@ -418,12 +466,17 @@ def check(movie: pd.Series, found: set[str], budgets: dict[str, list[dict]], rat
     elif 1 / DISAGREE_RATIO < ratio < DISAGREE_RATIO:
         out["status"] = "agrees"
         if value["code"] != USD and same_number:
-            out["note"] = f"ours is Wikidata's {value['code']} amount read as dollars (within {DISAGREE_RATIO:g}x)"
+            out["note"] = f"TMDB has Wikidata's {value['code']} amount as dollars (within {DISAGREE_RATIO:g}x)"
     elif value["code"] != USD:
-        out["status"] = "currency"
-        out["suggested_override"] = round(value["usd"] * factor)
-        out["note"] = (f"ours is Wikidata's {value['code']} amount read as dollars" if same_number
-                       else f"Wikidata: {value['amount']:,.0f} {value['code']} = {money(value['usd'])}")
+        wikidata = f"Wikidata {value['amount']:,.0f} {value['code']} = {money(value['usd'] * factor)}"
+        if value["usd"] * factor > ceiling:
+            out["status"] = "wikidata too big"
+            out["note"] = f"{wikidata}, above every non-English The Numbers budget ({money(ceiling)}); likely a typo"
+        else:
+            out["status"] = "currency"
+            out["suggested_override"] = round(value["usd"] * factor)
+            out["note"] = (f"TMDB has Wikidata's {value['code']} amount as dollars" if same_number
+                           else f"TMDB too {'high' if ratio > 1 else 'low'}: {wikidata}")
     else:
         out["status"] = "disagrees"
     if value["rate_year"] is not None and value["rate_year"] != year:
@@ -436,7 +489,7 @@ def main() -> int:
     if movies.empty:
         print("Nothing to check.")
         return 0
-    by_language, overall, table = language_references(every_movie)
+    by_language, overall, ceiling, table = language_references(every_movie)
     print(f"\nSuspect limits: the {LANGUAGE_PERCENTILE:.0%} point of The Numbers' budgets per original language "
           f"(languages with under {MIN_LANGUAGE_MOVIES} movies use the non-English one, {money(overall)}):")
     print(table.assign(limit=table["limit"].map(money)).head(15).to_string())
@@ -445,10 +498,11 @@ def main() -> int:
     imdb_ids = sorted({i for i in movies["imdb_id"] if re.fullmatch(r"tt\d+", i)})
     found, budgets = wikidata_budgets(imdb_ids)
     codes = {value["code"] for values in budgets.values() for value in values if value["code"]}
-    codes |= {local_currency(movie["countries"], movie["year"]) for _, movie in movies.iterrows()} - {None}
+    codes |= {local_currency(movie["countries"], movie["tmdb_original_language"], movie["year"])
+              for _, movie in movies.iterrows()} - {None}
     rates = Rates(int(movies["year"].min()) - 1, int(movies["year"].max()), codes)
 
-    results = pd.DataFrame([check(movie, found, budgets, rates) for _, movie in movies.iterrows()],
+    results = pd.DataFrame([check(movie, found, budgets, rates, ceiling) for _, movie in movies.iterrows()],
                            index=movies.index)
     out = movies[["chart_date", "movie_name", "tmdb_original_title", "tmdb_original_language", "countries",
                   "opening_theaters", "budget_source", "our_budget", "our_adjusted_budget"]].join(results)
@@ -462,12 +516,17 @@ def main() -> int:
     out["suspect"] = ""
     out.loc[unsettled, "suspect"] = [suspect_reasons(movie, by_language, overall)
                                      for _, movie in out[unsettled].iterrows()]
-    out.insert(0, "review", out["status"].isin(REVIEW_STATUSES) | out["suspect"].ne(""))
-    order = {"currency": 0, "disagrees": 1, "no exchange rate": 2}
-    out = out.assign(_order=out["status"].map(order).fillna(9)).sort_values(
-        ["review", "_order", "our_adjusted_budget"], ascending=[False, True, False]).drop(columns="_order")
-    out = out[[c for c in out.columns if c != "suspect"][:3] + ["suspect"]
-              + [c for c in out.columns if c != "suspect"][3:]]
+    suspect = out["suspect"].ne("")
+    high = out["status"].isin(REVIEW_STATUSES) | (suspect & out["currency_possible"])
+    out.insert(0, "review", "")
+    out.loc[suspect, "review"] = "low"
+    out.loc[high, "review"] = "high"
+    order = {"currency": 0, "wikidata too big": 1, "disagrees": 2, "no exchange rate": 3}
+    out = out.assign(_tier=out["review"].map({"high": 0, "low": 1}).fillna(2),
+                     _order=out["status"].map(order).fillna(9)).sort_values(
+        ["_tier", "_order", "our_adjusted_budget"], ascending=[True, True, False]).drop(columns=["_tier", "_order"])
+    first = ["review", "chart_date", "movie_name", "suspect", "currency_possible", "if_local_currency"]
+    out = out[first + [c for c in out.columns if c not in first]]
     for column in ["our_budget", "our_adjusted_budget", "wikidata_budget", "wikidata_usd", "suggested_override",
                    "rate_year"]:
         out[column] = pd.to_numeric(out[column], errors="coerce").round().astype("Int64")
@@ -475,24 +534,32 @@ def main() -> int:
 
     print(f"\nStatus of {len(out):,} budgets:")
     print(out["status"].value_counts().to_string())
-    review = out[out["review"]]
-    print(f"\nTo review ({len(review):,}):")
-    for _, row in review.iterrows():
+    high = out[out["review"] == "high"]
+    print(f"\nTo review, high: a currency mistake is possible or Wikidata disagrees ({len(high):,}):")
+    for _, row in high.iterrows():
         wikidata = (f"Wikidata {row['wikidata_budget']:,} {row['wikidata_currency']}"
                     if pd.notna(row["wikidata_budget"]) else row["status"])
         local = f"; as {row['if_local_currency']}" if row["if_local_currency"] else ""
         suspect = f"; suspect: {row['suspect']}" if row["suspect"] else ""
+        note = f"; {row['note']}" if row["note"] else ""
         print(f"  {row['chart_date']}  {row['movie_name']}  ours {money(row['our_adjusted_budget'])}  "
-              f"[{row['status']}] {wikidata}{local}{suspect}  ({row['tmdb_original_language']}; "
+              f"[{row['status']}] {wikidata}{local}{suspect}{note}  ({row['tmdb_original_language']}; "
               f"{row['opening_theaters']} theaters)")
+    low = out[out["review"] == "low"]
+    if not low.empty:
+        print(f"\nTo review, low: big, but a currency mistake is ruled out, so only the size is in question "
+              f"({len(low):,}):")
+        for _, row in low.iterrows():
+            print(f"  {row['chart_date']}  {row['movie_name']}  ours {money(row['our_adjusted_budget'])}  "
+                  f"(as {row['if_local_currency'] or 'local currency: unknown'})")
     currency = out[out["status"] == "currency"]
     if not currency.empty:
         print("\nbudget_overrides.csv lines for the currency rows (check each before pasting):")
         writer = csv.writer(sys.stdout, lineterminator="\n")
         for _, row in currency.iterrows():
-            note = (f"TMDB budget {row['our_budget']} read as dollars; Wikidata has "
-                    f"{row['wikidata_budget']} {row['wikidata_currency']}")
-            writer.writerow([row["chart_date"], row["movie_name"], row["suggested_override"], note])
+            writer.writerow([row["chart_date"], row["movie_name"], row["suggested_override"],
+                             f"TMDB {row['our_budget']} USD; Wikidata {row['wikidata_budget']} "
+                             f"{row['wikidata_currency']}"])
     print(f"\nWrote every checked budget to {REVIEW_PATH}")
     return 0
 
