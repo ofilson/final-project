@@ -26,7 +26,11 @@ CV folds, release_year and release_month and evaluate.py's weekly picks all
 use it. chart_date, the weekend the movie first appeared on a chart, stays the
 movie's key (with movie_key) and isn't an input.
     add_derived        stateless columns built from one movie's own values
-                       (release year and month, franchise flag, counts, ...).
+                       (release year and month, franchise flag, counts, ...),
+                       and the calendar categories of its WEEK: holiday (the
+                       holiday in the booking weekend's window, or none) and
+                       school_status (a best-guess school break, or
+                       in_school). See the Calendar settings.
     make_preprocessor  the encoders that learn from the training data
                        (one-hot or native categories and multi-hot list
                        items). Unknown (a blank The Numbers left) is 0 in
@@ -73,6 +77,8 @@ Columns not used as inputs (see FEATURE_COLUMNS for the ones that are):
 """
 
 import json
+from datetime import date, timedelta
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -135,7 +141,10 @@ CATEGORICAL_COLUMNS = [
     "production_method",
     "creative_type",
     "tmdb_original_language",
+    "holiday",
+    "school_status",
 ]
+CALENDAR_COLUMNS = ["holiday", "school_status"]  # built from WEEK by add_derived (see calendar_columns)
 FEATURE_COLUMNS = NUMERIC_COLUMNS + BINARY_COLUMNS + CATEGORICAL_COLUMNS + list(LIST_COLUMNS)
 JSON_LIST_COLUMNS = ["franchise", "countries", "languages", *LIST_COLUMNS]
 # Columns add_derived makes or changes -> what they are built from (for describe_features).
@@ -151,8 +160,30 @@ DERIVED_COLUMNS = {
     "has_non_english": "1 if languages has any code but en",
     "opened_limited": "True/False -> 1/0 (opened before booking)",
     **{flag: "True/False -> 1/0 (categories.py)" for flag in CATEGORY_FLAGS},
+    "holiday": f"holiday in {WEEK}'s window (Wed before to Tue after), or none",
+    "school_status": f"school break {WEEK} falls in (best guess), or in_school",
 }
 UNKNOWN = "Unknown"  # make_final_dataset.py's fill for a missing category
+
+# --- Calendar (holiday, school_status) -------------------------------------------
+# A booking weekend (a Friday) gets a holiday when the holiday falls between the
+# Wednesday before and the Tuesday after: Wednesday openings (Thanksgiving,
+# Christmas) are charted on the next Friday, Monday holidays (MLK, Memorial Day,
+# Labor Day) end the long weekend, and a Tuesday holiday (July 4th, Christmas)
+# belongs to the weekend before it. The window is 7 days, so each holiday date
+# has exactly one booking weekend, and Christmas and New Year are always the two
+# weekends in a row around Dec 25 and Jan 1.
+HOLIDAY_WINDOW_DAYS = (-2, 4)  # days from the booking Friday: Wednesday before to Tuesday after
+NO_HOLIDAY = "none"
+# School breaks, a best guess for US schools as a whole (dates vary by district):
+#   winter_break        the christmas and new_year weekends
+#   thanksgiving_break  the thanksgiving weekend
+#   spring_break        Fridays from SPRING_BREAK (staggered across March and April), plus the easter weekend
+#   summer_break        Fridays from SUMMER_BREAK (most of June, July and the first half of August)
+#   in_school           everything else (Memorial Day and Labor Day weekends included)
+SPRING_BREAK = ((3, 7), (4, 18))  # (month, day) of the first and last Friday, inclusive
+SUMMER_BREAK = ((5, 30), (8, 16))
+IN_SCHOOL = "in_school"
 
 
 def heading(text: str) -> None:
@@ -293,6 +324,84 @@ def describe_folds(folds: list, dates: pd.Series, fold_scores: list[str] | None 
 
 
 # ---------------------------------------------------------------------------
+# Calendar
+# ---------------------------------------------------------------------------
+def easter_sunday(year: int) -> date:
+    """Western (Gregorian) Easter Sunday (the anonymous Gregorian algorithm)."""
+    a, b, c = year % 19, year // 100, year % 100
+    d, e = divmod(b, 4)
+    g = (8 * b + 13) // 25
+    h = (19 * a + b - d - g + 15) % 30
+    i, k = divmod(c, 4)
+    l = (32 + 2 * e + 2 * i - h - k) % 7  # noqa: E741 (the algorithm's name)
+    m = (a + 11 * h + 22 * l) // 451
+    month, day = divmod(h + l - 7 * m + 114, 31)
+    return date(year, month, day + 1)
+
+
+def nth_weekday(year: int, month: int, weekday: int, n: int) -> date:
+    """The nth weekday (Monday = 0) of a month; n = -1 is the last one."""
+    if n > 0:
+        first = date(year, month, 1)
+        return first + timedelta(days=(weekday - first.weekday()) % 7 + 7 * (n - 1))
+    last = date(year + month // 12, month % 12 + 1, 1) - timedelta(days=1)
+    return last - timedelta(days=(last.weekday() - weekday) % 7)
+
+
+@lru_cache(maxsize=None)
+def holidays_of(year: int) -> dict[date, str]:
+    """The holidays of one year: date -> holiday name."""
+    return {
+        date(year, 1, 1): "new_year",
+        nth_weekday(year, 1, 0, 3): "mlk_day",
+        nth_weekday(year, 2, 0, 3): "presidents_day",
+        easter_sunday(year): "easter",
+        nth_weekday(year, 5, 0, -1): "memorial_day",
+        date(year, 7, 4): "july_4th",
+        nth_weekday(year, 9, 0, 1): "labor_day",
+        date(year, 10, 31): "halloween",
+        nth_weekday(year, 11, 3, 4): "thanksgiving",
+        date(year, 12, 25): "christmas",
+    }
+
+
+def week_holiday(week: pd.Timestamp) -> str:
+    """The holiday in a booking weekend's window (HOLIDAY_WINDOW_DAYS), or NO_HOLIDAY."""
+    for offset in range(HOLIDAY_WINDOW_DAYS[0], HOLIDAY_WINDOW_DAYS[1] + 1):
+        day = (week + pd.Timedelta(days=offset)).date()
+        name = holidays_of(day.year).get(day)
+        if name:
+            return name
+    return NO_HOLIDAY
+
+
+def week_school_status(week: pd.Timestamp, holiday: str) -> str:
+    """The school break a booking weekend falls in (see SPRING_BREAK, SUMMER_BREAK), or IN_SCHOOL."""
+    month_day = (week.month, week.day)
+    if holiday in ("christmas", "new_year"):
+        return "winter_break"
+    if holiday == "thanksgiving":
+        return "thanksgiving_break"
+    if holiday == "easter" or SPRING_BREAK[0] <= month_day <= SPRING_BREAK[1]:
+        return "spring_break"
+    if SUMMER_BREAK[0] <= month_day <= SUMMER_BREAK[1]:
+        return "summer_break"
+    return IN_SCHOOL
+
+
+def calendar_columns(weeks: pd.Series) -> pd.DataFrame:
+    """WEEK -> the holiday and school_status columns. Only the date is used, so
+    this is safe before splitting, like the rest of add_derived."""
+    table = {}
+    for week in weeks.unique():
+        week = pd.Timestamp(week)
+        holiday = week_holiday(week)
+        table[week] = (holiday, week_school_status(week, holiday))
+    values = weeks.map(table)
+    return pd.DataFrame({"holiday": values.str[0], "school_status": values.str[1]}, index=weeks.index)
+
+
+# ---------------------------------------------------------------------------
 # Features
 # ---------------------------------------------------------------------------
 def add_derived(df: pd.DataFrame) -> pd.DataFrame:
@@ -310,6 +419,7 @@ def add_derived(df: pd.DataFrame) -> pd.DataFrame:
     out["has_non_english"] = out["languages"].map(lambda langs: any(lang != "en" for lang in langs)).astype(int)
     for flag in ["opened_limited", *CATEGORY_FLAGS]:
         out[flag] = out[flag].astype(str).str.lower().eq("true").astype(int)
+    out[CALENDAR_COLUMNS] = calendar_columns(out[WEEK])
     return out[FEATURE_COLUMNS]
 
 
@@ -342,6 +452,11 @@ def describe_features(train_X: pd.DataFrame, holdout_X: pd.DataFrame) -> None:
             else ""
         print(f"  {name:24} {train_X[name].nunique():>6} {(train_X[name] == UNKNOWN).mean():>14.1%} "
               f"{(holdout_X[name] == UNKNOWN).mean():>16.1%}   {top.index[0]} ({top.iloc[0]:.0%}){flag}")
+
+    print(f"\nCalendar columns (training movies per value; built from {WEEK}, never {UNKNOWN}):")
+    for name in CALENDAR_COLUMNS:
+        counts = train_X[name].value_counts()
+        print(f"  {name:24} " + ", ".join(f"{value} {count:,}" for value, count in counts.items()))
 
     print("\nList columns (share of movies with at least one item):")
     for name in LIST_COLUMNS:
