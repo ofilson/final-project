@@ -75,8 +75,8 @@ Notes on the steps:
   has none for. Step 4 uses them where OMDb's are blank (`metascore_source`, `rotten_tomatoes_source`).
 - **5.** Lists the movies step 4 flagged as possible wrong matches. Fill in the fixes, rerun this
   script, then rerun step 4.
-- **6.** Drops movies without a critic score or booking weekend gross, pending movies and re-entries, and fills
-  blanks. Distributors become a list (`distributors`); `data/prep/distributor_aliases.csv` merges renamed ones and
+- **6.** Drops movies without a booking weekend gross, pending movies and re-entries, and fills blanks. Movies
+  with no Metascore and no Rotten Tomatoes score (not reviewed by critics) are kept with `critical_score` 0. Distributors become a list (`distributors`); `data/prep/distributor_aliases.csv` merges renamed ones and
   splits co-releases.
 - **7.** `MODEL` picks `"hgb"` (gradient boosting, gen 2) or `"tree"` (the gen 1 decision tree). The box
   office model predicts the booking weekend gross (the first weekend with 200+ theaters, see step 2c). Set `RUN_NOTE` to say what changed; each real-data run adds a

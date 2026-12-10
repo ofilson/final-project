@@ -11,6 +11,8 @@ How it works:
                gradient boosting); see training.py.
     Target     critical_score as is (0-100). It is already a rank, so no
                transform is needed, and errors are in percentile points.
+               Movies critics didn't review (no Metascore or Rotten
+               Tomatoes) have 0, so the model learns to rank them last.
     Tuning     a grid search over PARAM_GRIDS[MODEL] with time-ordered
                cross-validation on whole weekends (features.weekend_folds),
                as in box_office_model.py.

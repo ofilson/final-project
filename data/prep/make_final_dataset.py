@@ -6,7 +6,6 @@ data/prep/find_nulls.py counts what is still empty; set its CLEANED_PATH to
 FINAL_PATH to check this script's output.
 
 Rows dropped (before anything is filled, so medians only use the movies kept):
-    no critic score    none of imdb_rating, metascore and rotten_tomatoes.
     suspect match      tmdb_suspect_match is True: its tmdb_ columns may
                        describe another movie. Review them with
                        data/import/fix_matches.py to keep the movie.
@@ -35,18 +34,30 @@ What changes (columns not listed are kept as they are, in the same order):
     Critics      critical_score (after rotten_tomatoes): the average of the
                  percentile ranks of imdb_rating, metascore and
                  rotten_tomatoes, using whichever a movie has. A percentile
-                 rank is the share of the kept movies with that score that
-                 score lower (0-100; ties share the average rank), so 75
+                 rank is the share of the reviewed movies (below) with that
+                 score that score lower (0-100; ties share the average rank), so 75
                  means better reviewed than about 75% of films on that site.
                  Ranks are used because the three are spread very
                  differently: IMDb ratings bunch together while Rotten
                  Tomatoes (a percent of positive reviews) spreads out and
                  piles up near 100, so a plain average would mostly follow
                  Rotten Tomatoes and depend on which sites a movie has.
-                 critical_score_count says how many (1-3). The three raw
+                 critical_score_count says how many (0-3). The three raw
                  scores are kept as they are and left blank when
                  missing: they are what the model predicts, so they aren't
                  filled.
+                 Movies critics didn't review (no Metascore and no Rotten
+                 Tomatoes score; mostly concerts, events, fan and small
+                 foreign releases, whose IMDb ratings come from fans) get
+                 critical_score UNREVIEWED_SCORE (0, the lowest rank): the
+                 critic pick is for a reviewed film, so the model should learn
+                 to rank these last, and one can't be the week's top. They
+                 are kept (not dropped) so they stay in the box office pools.
+                 The percentile ranks are computed among the reviewed movies
+                 only, so these films' fan-driven IMDb ratings don't move
+                 other movies' ranks. Movies still in release are the
+                 exception: their scores may still arrive, so they keep the
+                 average of what they have, or stay blank if they have none.
     Categories   is_re_release, is_performance, is_event and is_anime (at the
                  end): see data/prep/categories.py. category_overrides.csv
                  corrects single movies.
@@ -159,6 +170,8 @@ UNKNOWN = "Unknown"
 # ------------------------------------------------------------------------------
 
 CRITIC_SCORES = ["imdb_rating", "metascore", "rotten_tomatoes"]  # all out of 100 after initial_cleaning.py
+CRITIC_REVIEW_SCORES = ["metascore", "rotten_tomatoes"]  # a movie with neither wasn't reviewed by critics
+UNREVIEWED_SCORE = 0.0  # critical_score of a settled movie with neither (see "Critics" in the docstring)
 UNKNOWN_COLUMNS = ["subgenre", "source", "production_method", "creative_type"]
 NONE_SOURCE_COLUMNS = ["genres_source", "languages_source", "companies_source", "countries_source"]
 DROPPED_COLUMNS = ["max_theaters", "avg_theater_run", "budget_multiplier",
@@ -277,12 +290,18 @@ def filled_genre(df: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
     return genre.astype("string"), source
 
 
-def critical_score(df: pd.DataFrame, reference: pd.Series) -> tuple[pd.Series, pd.Series]:
-    """(average percentile rank of the critic scores a movie has, how many it has).
-    Each score is ranked among the movies that have that score; blanks stay blank."""
+def critical_score(df: pd.DataFrame, settled: pd.Series) -> tuple[pd.Series, pd.Series, pd.Series]:
+    """(critical_score, critical_score_count, which movies got UNREVIEWED_SCORE). See "Critics"
+    in the module docstring: each score is ranked among the settled movies critics reviewed
+    (a Metascore or a Rotten Tomatoes score) that have it; a settled movie critics didn't
+    review gets UNREVIEWED_SCORE; a movie still in release keeps the average of what it has
+    (blank if nothing)."""
     scores = df[CRITIC_SCORES].apply(pd.to_numeric, errors="coerce")
-    ranks = scores.apply(lambda column: percentile_rank(column, reference))
-    return ranks.mean(axis=1).round(1), scores.notna().sum(axis=1).astype("Int64")
+    reviewed = scores[CRITIC_REVIEW_SCORES].notna().any(axis=1)
+    ranks = scores.apply(lambda column: percentile_rank(column, settled & reviewed))
+    unreviewed = settled & ~reviewed
+    score = ranks.mean(axis=1).round(1).mask(unreviewed, UNREVIEWED_SCORE)
+    return score, scores.notna().sum(axis=1).astype("Int64"), unreviewed
 
 
 def percentile_rank(values: pd.Series, reference: pd.Series) -> pd.Series:
@@ -326,19 +345,17 @@ def group_median(values: pd.Series, groupings: list[list[pd.Series]], reference:
 def kept_rows(df: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int]]:
     """Return (the movies kept, how many were dropped for each reason). A movie
     dropped for more than one reason is counted under the first."""
-    no_score = df[CRITIC_SCORES].apply(pd.to_numeric, errors="coerce").isna().all(axis=1)
     suspect = df["tmdb_suspect_match"].fillna("").str.strip().str.lower() == "true"
     no_booking = pd.to_numeric(df["inflation_adjusted_booking_weekend"], errors="coerce").isna()
     pending = df["pending"].fillna("").str.strip().str.lower() == "true"
     re_entry = categories.re_entries(df)
     dropped = {
-        "no critic score": int(no_score.sum()),
-        "suspect match": int((suspect & ~no_score).sum()),
-        "no booking weekend": int((no_booking & ~suspect & ~no_score).sum()),
-        "pending": int((pending & ~no_booking & ~suspect & ~no_score).sum()),
-        "re-entry": int((re_entry & ~pending & ~no_booking & ~suspect & ~no_score).sum()),
+        "suspect match": int(suspect.sum()),
+        "no booking weekend": int((no_booking & ~suspect).sum()),
+        "pending": int((pending & ~no_booking & ~suspect).sum()),
+        "re-entry": int((re_entry & ~pending & ~no_booking & ~suspect).sum()),
     }
-    return df[~no_score & ~suspect & ~no_booking & ~pending & ~re_entry], dropped
+    return df[~suspect & ~no_booking & ~pending & ~re_entry], dropped
 
 
 def first_number(series: pd.Series) -> pd.Series:
@@ -446,7 +463,9 @@ def fill(df: pd.DataFrame, flags: pd.DataFrame) -> tuple[pd.DataFrame, dict[str,
     language = df["tmdb_original_language"].fillna(first_language).fillna(DEFAULT_LANGUAGE)
     filled["tmdb_original_language"] = int(df["tmdb_original_language"].isna().sum())
 
-    score, score_count = critical_score(df, settled)
+    score, score_count, unreviewed = critical_score(df, settled)
+    filled[f"critical_score {UNREVIEWED_SCORE:g} (no Metascore or Rotten Tomatoes)"] = int(unreviewed.sum())
+    filled["critical_score blank (in release, no score yet)"] = int(score.isna().sum())
 
     aliases = load_distributor_aliases()
     distributors = df["distributor"].map(lambda cell: json.dumps(distributor_names(cell, aliases), ensure_ascii=False))
