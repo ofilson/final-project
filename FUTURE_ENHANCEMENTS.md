@@ -26,7 +26,7 @@ Data collected, joined into `movie_data_cleaned.csv` and `final_dataset.csv`, an
 - **Done, weekly pool check:** `evaluate.py` section 6 repeats the comparison without movies that expanded after their first weekend, to see whether the hindsight in the weekly pools matters (it is logged as `no_expansion_*` in `weekly_picks.csv`).
 
 ## Data
-- **Accurate budgets:** TMDB budgets of non-English films (354) may be in local currency, though most large ones look plausible. Compare against a second source such as Wikidata (P2130, which records the currency) and flag disagreements of 2x or more.
+- **Accurate budgets:** TMDB budgets of non-English films (354) may be in local currency, though most large ones look plausible. `data/prep/check_budgets_wikidata.py` compares them with Wikidata (P2130, which records the currency), flags disagreements of 2x or more and big budgets Wikidata can't confirm, and writes `budget_wikidata_review.csv`. Next: run it on the full data and put the confirmed fixes in `budget_overrides.csv`. From the sample, review by hand: Dhurandhar: The Revenge, Back to the Past, The Raja Saab, Hope, Colony and Blades of the Guardians.
 - **More critic scores:** find another source of Metascore and Rotten Tomatoes scores for movies with only IMDb (`critical_score_count` = 1).
 - **Budget fill for the tree:** the year + genre median still gives small anime and kids' films blockbuster budgets. Only the gen 1 tree and the baseline use it now.
 

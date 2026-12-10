@@ -82,6 +82,8 @@ Notes on the steps:
   `BOX_OFFICE_MODEL` and `CRITIC_SCORE_MODEL` to the models step 7 ran.
 - `data/prep/review_data.py` checks `final_dataset.csv` for blanks by year, movie category candidates
   (re-releases, concerts, events) and budgets that may be wrong. It only looks at inputs, never outcomes.
+- `data/prep/check_budgets_wikidata.py` compares TMDB budgets of non-English films with Wikidata's
+  (matched on IMDb ID, which records the currency) and suggests `budget_overrides.csv` lines.
 - Category and budget fixes for single movies go in `data/prep/category_overrides.csv` and
   `data/prep/budget_overrides.csv` (match on `chart_date` and `movie_name`), then rerun step 6.
 - `data/prep/find_nulls.py` counts the empty values in a cleaned file, to check steps 4 and 6.
