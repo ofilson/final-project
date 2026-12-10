@@ -55,7 +55,9 @@ What changes (columns not listed are kept as they are, in the same order):
                  to a wrong TMDB match), a TMDB budget under MIN_TMDB_BUDGET
                  (TMDB placeholders like $25), and the movies in
                  budget_overrides.csv (blank budget = unknown; a number replaces
-                 it, in the same inflation-adjusted dollars).
+                 it: US dollars of the movie's year, as reported, adjusted
+                 here with that year's factor, which is read off
+                 MOVIE_DATA_PATH's nominal budgets).
                  inflation_adjusted_production_budget, when missing, is the
                  median budget of movies from the same year and genre (see
                  "Medians" below). budget_missing (after it) is True on those
@@ -124,6 +126,7 @@ Usage (from the repo root), after adjusting the settings below:
 """
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -145,6 +148,7 @@ def data_file(name: str) -> Path:
 # --- Settings: edit these before a run ---------------------------------------
 IS_SAMPLE_RUN = False  # True: read and write the sample files (data/sample_data/sample_<name>) instead of the real ones
 CLEANED_PATH = data_file("movie_data_cleaned.csv")
+MOVIE_DATA_PATH = data_file("movie_data.csv")  # nominal budgets, for the inflation factor of budget_overrides.csv
 FINAL_PATH = data_file("final_dataset.csv")
 MIN_GROUP_SIZE = 5  # movies with a value needed before a group's median is used
 DEFAULT_LANGUAGE = "en"  # tmdb_original_language when languages is empty too
@@ -337,8 +341,32 @@ def kept_rows(df: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int]]:
     return df[~no_score & ~suspect & ~no_booking & ~pending & ~re_entry], dropped
 
 
+def first_number(series: pd.Series) -> pd.Series:
+    """The first number in each cell, ignoring "$" and thousands commas (as initial_cleaning.py)."""
+    text = series.astype("string").str.replace(r"(?<=\d),(?=\d)", "", regex=True)
+    return pd.to_numeric(text.str.extract(r"(\d+(?:\.\d+)?)", expand=False), errors="coerce")
+
+
+def inflation_factors(df: pd.DataFrame) -> pd.Series:
+    """chart_date year -> the factor initial_cleaning.py applied to that year's budgets:
+    inflation_adjusted_production_budget / the nominal budget in MOVIE_DATA_PATH (every
+    movie of a year shares one factor, so the median is that factor)."""
+    if not MOVIE_DATA_PATH.exists():
+        sys.exit(f"{MOVIE_DATA_PATH} not found; it is needed to inflation-adjust budget_overrides.csv.")
+    raw = pd.read_csv(MOVIE_DATA_PATH, dtype=str, keep_default_na=False, encoding="utf-8-sig",
+                      usecols=["movie_key", "chart_date", "production_budget", "tmdb_budget"])
+    joined = df[["movie_key", "chart_date", "inflation_adjusted_production_budget"]].merge(
+        raw.drop_duplicates(["movie_key", "chart_date"]), how="left", on=["movie_key", "chart_date"])
+    nominal = first_number(joined["production_budget"]).fillna(first_number(joined["tmdb_budget"]))
+    ratio = pd.to_numeric(joined["inflation_adjusted_production_budget"], errors="coerce") / nominal
+    ratio = ratio.where(nominal > 0)
+    return ratio.groupby(joined["chart_date"].astype("string").str[:4]).median().dropna()
+
+
 def budget_overrides(df: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
-    """(rows budget_overrides.csv names, the budget it gives them: NaN = unknown)."""
+    """(rows budget_overrides.csv names, the inflation-adjusted budget it gives them: NaN =
+    unknown). The file's budget is in US dollars of the movie's year (as reported); it is
+    adjusted with the year's factor from inflation_factors."""
     named = pd.Series(False, index=df.index)
     value = pd.Series(float("nan"), index=df.index)
     if not BUDGET_OVERRIDES_PATH.exists():
@@ -346,14 +374,28 @@ def budget_overrides(df: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
     overrides = pd.read_csv(BUDGET_OVERRIDES_PATH, dtype=str, keep_default_na=False, encoding="utf-8-sig")
     dates = df["chart_date"].astype("string").str[:10]
     names = df["movie_name"].fillna("").astype(str).str.strip()
-    unmatched = []
+    factors = None
+    unmatched, bad_dates = [], []
     for row in overrides.itertuples(index=False):
-        match = (dates == row.chart_date.strip()) & (names == row.movie_name.strip())
+        date = row.chart_date.strip()
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date):
+            bad_dates.append(f"{row.movie_name} ({date})")
+            continue
+        match = (dates == date) & (names == row.movie_name.strip())
         if not match.any():
-            unmatched.append(f"{row.movie_name} ({row.chart_date})")
+            unmatched.append(f"{row.movie_name} ({date})")
             continue
         named |= match
-        value[match] = pd.to_numeric(row.budget.replace(",", "").replace("$", ""), errors="coerce")
+        budget = pd.to_numeric(row.budget.replace(",", "").replace("$", "").strip(), errors="coerce")
+        if pd.notna(budget):
+            factors = inflation_factors(df) if factors is None else factors
+            if date[:4] not in factors.index:
+                sys.exit(f"No inflation factor for {date[:4]} ({row.movie_name} in {BUDGET_OVERRIDES_PATH.name}).")
+            budget = round(budget * factors[date[:4]])
+        value[match] = budget
+    if bad_dates:
+        sys.exit(f"{BUDGET_OVERRIDES_PATH.name}: chart_date must be YYYY-MM-DD (a spreadsheet may have "
+                 f"changed it): {', '.join(bad_dates)}")
     if unmatched:
         print(f"WARNING: {len(unmatched)} row(s) in {BUDGET_OVERRIDES_PATH.name} match no movie kept: "
               f"{', '.join(unmatched[:10])}")

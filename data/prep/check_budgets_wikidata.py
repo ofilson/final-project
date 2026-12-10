@@ -34,7 +34,7 @@ How a movie is matched and compared:
 status:
     currency           Wikidata's budget is in another currency and ours is 2x
                        or more off its dollar value: suggested_override is that
-                       dollar value, inflation-adjusted like our budgets. The
+                       dollar value (the year's dollars, not adjusted). The
                        note says whether TMDB has the local number as dollars,
                        or is too high or too low.
     wikidata too big   as currency, but Wikidata's dollar value is above every
@@ -81,7 +81,8 @@ review (rows sorted by it):
     blank  nothing to check
 
 Fixes go in budget_overrides.csv (chart_date, movie_name, budget, note;
-budget in inflation-adjusted dollars, blank = unknown), then rerun
+budget in US dollars of the movie's year, converted at that year's average
+rate; make_final_dataset.py adjusts it for inflation; blank = unknown), then rerun
 make_final_dataset.py. The script prints ready-to-paste lines for the
 currency rows; check each before pasting.
 
@@ -474,7 +475,7 @@ def check(movie: pd.Series, found: set[str], budgets: dict[str, list[dict]], rat
             out["note"] = f"{wikidata}, above every non-English The Numbers budget ({money(ceiling)}); likely a typo"
         else:
             out["status"] = "currency"
-            out["suggested_override"] = round(value["usd"] * factor)
+            out["suggested_override"] = round(value["usd"])  # the year's dollars, as budget_overrides.csv takes
             out["note"] = (f"TMDB has Wikidata's {value['code']} amount as dollars" if same_number
                            else f"TMDB too {'high' if ratio > 1 else 'low'}: {wikidata}")
     else:

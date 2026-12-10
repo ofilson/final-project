@@ -85,7 +85,8 @@ Notes on the steps:
 - `data/prep/check_budgets_wikidata.py` compares TMDB budgets of non-English films with Wikidata's
   (matched on IMDb ID, which records the currency) and suggests `budget_overrides.csv` lines.
 - Category and budget fixes for single movies go in `data/prep/category_overrides.csv` and
-  `data/prep/budget_overrides.csv` (match on `chart_date` and `movie_name`), then rerun step 6.
+  `data/prep/budget_overrides.csv` (match on `chart_date` and `movie_name`, `chart_date` as YYYY-MM-DD), then
+  rerun step 6. A budget there is in US dollars of the movie's year (step 6 adjusts it for inflation).
 - `data/prep/find_nulls.py` counts the empty values in a cleaned file, to check steps 4 and 6.
 
 Every script prints a report of what it did. The details of each step are in its docstring.
