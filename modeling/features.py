@@ -7,7 +7,11 @@ same holdout.
 
 Steps:
     load_dataset       read final_dataset.csv, parse the JSON list columns and
-                       sort by WEEK (booking_date, oldest first).
+                       sort by WEEK (booking_date, oldest first). Adds the
+                       market trend columns (add_market_trend): the mean log
+                       booking gross and number of movies booked in the
+                       MARKET_WEEKS weeks before each movie's week, from every
+                       movie in the file, before the holdout split.
     holdout_split      every weekend from HOLDOUT_START on (a fixed date, so
                        adding or dropping rows doesn't move it). The sample
                        data has no movies before that date, so sample runs
@@ -178,6 +182,8 @@ TARGETS = {
     "legs": "legs",
     "critic_score": "critical_score",
 }
+MARKET_WEEKS = 52  # weeks before a movie's WEEK that the market trend columns average over
+MARKET_COLUMNS = ["market_log_gross_52w", "market_releases_52w"]  # built by add_market_trend in load_dataset
 NUMERIC_COLUMNS = [
     "inflation_adjusted_production_budget",
     "running_time",
@@ -185,6 +191,7 @@ NUMERIC_COLUMNS = [
     "release_month",
     "num_countries",
     "num_languages",
+    *MARKET_COLUMNS,
 ]
 CATEGORY_FLAGS = ["is_re_release", "is_performance", "is_event", "is_anime"]  # data/prep/categories.py
 BINARY_COLUMNS = ["budget_missing", "is_franchise", "is_us", "is_uk", "has_non_english", "opened_limited",
@@ -216,6 +223,8 @@ DERIVED_COLUMNS = {
     "has_non_english": "1 if languages has any code but en",
     "opened_limited": "True/False -> 1/0 (opened before booking)",
     **{flag: "True/False -> 1/0 (categories.py)" for flag in CATEGORY_FLAGS},
+    "market_log_gross_52w": f"mean log gross, prior {MARKET_WEEKS} wks",
+    "market_releases_52w": f"movies booked, prior {MARKET_WEEKS} wks",
     "holiday": f"holiday in {WEEK}'s window (Wed before to Tue after), or none",
     "school_status": f"school break {WEEK} falls in (best guess), or in_school",
 }
@@ -286,6 +295,7 @@ def load_dataset(path: Path, report: bool = False) -> pd.DataFrame:
     in_release = df["still_in_release"] if "still_in_release" in df.columns else pd.Series(False, index=df.index)
     df["still_in_release"] = in_release.astype(str).str.lower().eq("true")
     df = df.sort_values([WEEK, "chart_date"], kind="stable").reset_index(drop=True)
+    df[MARKET_COLUMNS] = add_market_trend(df)
 
     if report:
         heading("1. Load")
@@ -300,6 +310,10 @@ def load_dataset(path: Path, report: bool = False) -> pd.DataFrame:
         items = [f"{year}: {count:>4}" for year, count in per_year.items()]
         for start in range(0, len(items), 7):
             print("  " + "   ".join(items[start:start + 7]))
+        blank = df[MARKET_COLUMNS[0]].isna()
+        print(f"Market trend ({', '.join(MARKET_COLUMNS)}): from the {MARKET_WEEKS} weeks before each movie's week, "
+              f"every movie in the file (training and holdout alike). {int(blank.sum()):,} movies booked before "
+              f"{df[WEEK].min() + pd.Timedelta(weeks=MARKET_WEEKS):%Y-%m-%d} have no full window and are blank.")
         print("List columns read from JSON (movies with at least one item, average items per movie):")
         for name in JSON_LIST_COLUMNS:
             lengths = df[name].map(len)
@@ -307,6 +321,26 @@ def load_dataset(path: Path, report: bool = False) -> pd.DataFrame:
             print(f"  {name:22} {int((lengths > 0).sum()):>6,} ({(lengths > 0).mean():6.1%}), "
                   f"{lengths.mean():4.1f} avg{note}")
     return df
+
+
+def add_market_trend(df: pd.DataFrame) -> pd.DataFrame:
+    """MARKET_COLUMNS for every movie, from the movies booked in the MARKET_WEEKS
+    weeks before its WEEK (its own week left out): their mean log1p booking
+    weekend gross and their number. A booking weekend's gross is known a few days
+    later, so a theater booking the next weeks has these numbers.
+
+    Built from every movie in the file before the holdout split, so a movie's
+    values are the same whether it is in training or the holdout (the earlier
+    movies are known by then either way). Weeks without a full window (the first
+    MARKET_WEEKS weeks of the data) are blank."""
+    log_gross = np.log1p(df[TARGETS["booking_weekend"]].astype(float))
+    weekly = pd.DataFrame({"total": log_gross, "movies": 1.0}).groupby(df[WEEK]).sum().sort_index()
+    # Weeks are Fridays: [week - 52 weeks, week) holds the 52 weeks before it.
+    window = weekly.rolling(pd.Timedelta(weeks=MARKET_WEEKS), closed="left").sum()
+    window.loc[window.index < weekly.index.min() + pd.Timedelta(weeks=MARKET_WEEKS)] = np.nan
+    market = pd.DataFrame({MARKET_COLUMNS[0]: window["total"] / window["movies"],
+                           MARKET_COLUMNS[1]: window["movies"]})
+    return market.reindex(df[WEEK]).set_axis(df.index)
 
 
 def holdout_split(df: pd.DataFrame, is_sample: bool = False,
@@ -500,7 +534,8 @@ def describe_features(train_X: pd.DataFrame, holdout_X: pd.DataFrame) -> None:
         if name in BINARY_COLUMNS:
             values = f"{train_X[name].mean():>13.1%} {holdout_X[name].mean():>13.1%}"
         else:
-            number = ",.0f" if name == "inflation_adjusted_production_budget" else ".0f"  # no comma in years
+            number = {"inflation_adjusted_production_budget": ",.0f",
+                      "market_log_gross_52w": ".2f"}.get(name, ".0f")  # no comma in years
             values = f"{train_X[name].median():>13{number}} {holdout_X[name].median():>13{number}}"
             source += " (median)"
         print(f"  {name:38} {source:34} {values}")
