@@ -4,3 +4,4 @@ run_at,evaluated_on,box_office_model,critic_score_model,note,holdout_start,assum
 2026-12-09 00:34,cv,hgb,hgb,step 2: data fixes + category flags,2024-01-01,False,889,889,761.8,1188,0.419,0.733,0.603,1005,0.239,0.844,0.287,302,454,133,0.206,0.153,0.259,0.682,0.632,,
 2026-12-09 00:37,cv,hgb,hgb,step 2 + no subgenre,2024-01-01,False,889,889,761.8,1182,0.414,0.72,0.61,1005,0.239,0.844,0.287,298,462,129,0.199,0.146,0.251,0.681,0.632,,
 2026-12-10 03:49,cv,hgb,hgb,"step 3: booking weekend target, booking_date weeks",2024-01-01,False,878,878,746.6,1208,0.457,,0.651,978,0.229,,0.285,328,433,117,0.262,0.21,0.315,0.688,0.625,0.724,0.829
+2026-12-10 04:20,cv,hgb,hgb,"step 3: booking weekend target, booking_date weeks with subgenre",2024-01-01,False,878,878,746.6,1204,0.453,,0.639,978,0.229,,0.285,331,428,119,0.257,0.203,0.312,0.691,0.625,0.732,0.829
