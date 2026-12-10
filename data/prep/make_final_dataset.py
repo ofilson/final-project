@@ -70,11 +70,20 @@ What changes (columns not listed are kept as they are, in the same order):
                  genre_source (after genre) says which: "the-numbers", "tmdb"
                  or "default" (Unknown).
     Unknown      genre (when TMDB has none either), subgenre, source,
-                 production_method, creative_type and distributor: blank
-                 becomes "Unknown". Distributor is blank for event screenings
-                 with no release line (Met Opera, concert films). It is kept as
-                 the name from The Numbers; grouping it for the model is done in
-                 modeling/features.py.
+                 production_method and creative_type: blank becomes "Unknown".
+    Distributors distributor becomes distributors, a JSON list. A release with
+                 several distributors ("Miramax/Dimension") counts for each of
+                 them: the text is split on "/", so ["Miramax", "Dimension
+                 Films"]. distributor_aliases.csv renames variants of one
+                 distributor ("Fox Searchlight" -> "Searchlight Pictures"),
+                 expands short names in a split ("Focus" -> "Focus Features")
+                 and splits the few multi-distributor names that don't use "/"
+                 (a name with several results joins them with "|"). Specialty
+                 arms stay separate from their studio (Sony Pictures Classics
+                 vs Sony Pictures). A blank distributor, which is an event
+                 screening with no release line (Met Opera, concert films),
+                 is ["Unknown"]. Grouping the small ones as "Other" is done in
+                 modeling/features.py, on the training movies only.
     Runtime      running_time, when missing, is the median runtime of movies
                  of the same genre; runtime_source is "median" there.
     Language     tmdb_original_language, when missing, is the first code in
@@ -141,11 +150,12 @@ MIN_GROUP_SIZE = 5  # movies with a value needed before a group's median is used
 DEFAULT_LANGUAGE = "en"  # tmdb_original_language when languages is empty too
 MIN_TMDB_BUDGET = 10_000  # inflation-adjusted; smaller TMDB budgets are placeholders, treated as missing
 BUDGET_OVERRIDES_PATH = Path(__file__).resolve().parent / "budget_overrides.csv"
+DISTRIBUTOR_ALIASES_PATH = Path(__file__).resolve().parent / "distributor_aliases.csv"
 UNKNOWN = "Unknown"
 # ------------------------------------------------------------------------------
 
 CRITIC_SCORES = ["imdb_rating", "metascore", "rotten_tomatoes"]  # all out of 100 after initial_cleaning.py
-UNKNOWN_COLUMNS = ["subgenre", "source", "production_method", "creative_type", "distributor"]
+UNKNOWN_COLUMNS = ["subgenre", "source", "production_method", "creative_type"]
 NONE_SOURCE_COLUMNS = ["genres_source", "languages_source", "companies_source", "countries_source"]
 DROPPED_COLUMNS = ["max_theaters", "avg_theater_run", "budget_multiplier",
                    "awards_score", "tmdb_suspect_match", "pending"]
@@ -184,6 +194,7 @@ REQUIRED_COLUMNS = [
     "booking_date",
     "booking_theaters",
     "opened_limited",
+    "distributor",
     "pending",
     "still_in_release",
     "tmdb_suspect_match",
@@ -213,6 +224,30 @@ def json_items(cell) -> list:
     except ValueError:
         return []
     return items if isinstance(items, list) else []
+
+
+def load_distributor_aliases() -> dict[str, list[str]]:
+    """distributor_aliases.csv: a name (a whole value, or one part of a value split on "/")
+    -> the names it becomes."""
+    if not DISTRIBUTOR_ALIASES_PATH.exists():
+        return {}
+    table = pd.read_csv(DISTRIBUTOR_ALIASES_PATH, dtype=str, keep_default_na=False, encoding="utf-8-sig")
+    return {name.strip(): [part.strip() for part in becomes.split("|") if part.strip()]
+            for name, becomes in zip(table["name"], table["becomes"])}
+
+
+def distributor_names(cell, aliases: dict[str, list[str]]) -> list[str]:
+    """"Miramax/Dimension" -> ["Miramax", "Dimension Films"]; blank -> ["Unknown"]."""
+    text = " ".join(str(cell).split()) if pd.notna(cell) else ""
+    if not text:
+        return [UNKNOWN]
+    parts = [text] if text in aliases else [part.strip() for part in text.split("/")]
+    names: list[str] = []
+    for part in parts:
+        for name in aliases.get(part, [part]):
+            if name and name not in names:
+                names.append(name)
+    return names or [UNKNOWN]
 
 
 def numbers_genre(tmdb_genres: list) -> str | None:
@@ -369,6 +404,16 @@ def fill(df: pd.DataFrame, flags: pd.DataFrame) -> tuple[pd.DataFrame, dict[str,
 
     score, score_count = critical_score(df, settled)
 
+    aliases = load_distributor_aliases()
+    distributors = df["distributor"].map(lambda cell: json.dumps(distributor_names(cell, aliases), ensure_ascii=False))
+    filled["distributors Unknown"] = int(df["distributor"].isna().sum())
+    seen = {" ".join(str(cell).split()) for cell in df["distributor"].dropna()}
+    seen |= {part.strip() for text in seen for part in text.split("/")}
+    unused = [name for name in aliases if name not in seen]
+    if unused:
+        print(f"WARNING: {len(unused)} name(s) in {DISTRIBUTOR_ALIASES_PATH.name} match no movie kept: "
+              f"{', '.join(unused[:10])}")
+
     # Each input column -> the column(s) that replace it, in the same position.
     replacements: dict[str, dict[str, pd.Series]] = {
         "inflation_adjusted_production_budget": {
@@ -380,6 +425,7 @@ def fill(df: pd.DataFrame, flags: pd.DataFrame) -> tuple[pd.DataFrame, dict[str,
         "runtime_source": {"runtime_source": runtime_source},
         "genre": {"genre": genre, "genre_source": genre_source},
         "tmdb_original_language": {"tmdb_original_language": language},
+        "distributor": {"distributors": distributors},
         "still_in_release": {"still_in_release": ~settled},
         "rotten_tomatoes": {
             "rotten_tomatoes": df["rotten_tomatoes"],
@@ -423,6 +469,10 @@ def print_summary(raw: pd.DataFrame, result: pd.DataFrame, dropped: dict[str, in
     print("\ncritical_score_count (how many of imdb_rating, metascore, rotten_tomatoes):",
           {int(k): int(v) for k, v in result["critical_score_count"].value_counts().sort_index().items()})
     print("genre_source:", result["genre_source"].value_counts().to_dict())
+    names = result["distributors"].map(json.loads)
+    several = names[names.map(len) > 1].map(" + ".join).value_counts()
+    print(f"distributors: {names.explode().nunique():,} names; {int(several.sum()):,} movie(s) with more than one:",
+          dict(several.head(15)))
     print("Category flags:", {flag: int(result[flag].sum()) for flag in categories.FLAGS})
 
     # String columns so empty_counts can check them for blanks and [] the same way find_nulls.py does.
