@@ -47,8 +47,8 @@ from training import (OUTPUT_DIR, describe_importances, describe_model, last_fol
 IS_SAMPLE_RUN = False  # True: use data/sample_data/sample_final_dataset.csv instead of data/final_dataset.csv
 DATASET_PATH = dataset_path(IS_SAMPLE_RUN)
 MODEL = "hgb"  # "tree" (gen 1) or "hgb" (gen 2)
-EXCLUDE_COLUMNS = []  # input columns (features.FEATURE_COLUMNS) to leave out, e.g. ["subgenre"]
-RUN_NOTE = "step 3: booking_date weeks, opened_limited, distributors with subgenre"  # what changed in this run, for modeling/results/cv_scores.csv
+EXCLUDE_COLUMNS = ["distributors"]  # input columns (features.FEATURE_COLUMNS) to leave out; the distributor track record columns replace the distributors ones
+RUN_NOTE = "step 3b: distributor track record instead of distributor columns, subgenre back in"  # what changed in this run, for modeling/results/cv_scores.csv
 SCORE_HOLDOUT = False  # True only for the final run (see .kiro/steering/holdout.md)
 CV_SPLITS = 5  # time-ordered folds; keep the same in box_office_model.py for evaluate.py
 RANDOM_STATE = 42
@@ -66,7 +66,7 @@ PARAM_GRIDS = {
     },
 }
 WITHIN_POINTS = 10  # report: share of movies predicted within this many points
-TOP_FEATURES = 20  # permutation importances printed
+TOP_FEATURES = 40  # permutation importances printed (40 shows every input)
 # ------------------------------------------------------------------------------
 
 TARGET = TARGETS["critic_score"]

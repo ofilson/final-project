@@ -60,6 +60,15 @@ Reported:
                   baseline gets two shots at the top opener (both its picks
                   are big movies), the model mostly one.
 
+Check, weeks without expansions:
+    A movie that opened in a few theaters and expanded later is in the pool of
+    the weekend it reached 200 theaters, which is only known afterwards, so the
+    weeks are slightly easier than a booker's real choice. This helps neither
+    side (the baseline sees the same pool), and the last section repeats the
+    comparison with only the movies whose first chart weekend is their booking
+    weekend (booking_date = chart_date), which has no such hindsight. If the
+    gap between model and baseline is about the same, the hindsight doesn't matter.
+
 Outputs:
     modeling/output/evaluation_weeks_<EVALUATE_ON>.csv (not committed): one row
         per week: each side's picks, the week's top movies and each side's points.
@@ -90,7 +99,7 @@ DATASET_PATH = dataset_path(IS_SAMPLE_RUN)
 EVALUATE_ON = "cv"  # "cv" while building; "holdout" only for the final run
 BOX_OFFICE_MODEL = "hgb"  # MODEL used in box_office_model.py
 CRITIC_SCORE_MODEL = "hgb"  # MODEL used in critic_score_model.py
-RUN_NOTE = "step 3: booking weekend target, booking_date weeks with subgenre"  # what changed in this run, for modeling/results/weekly_picks.csv
+RUN_NOTE = "step 3b: distributor track record instead of distributor columns, subgenre back in"  # what changed in this run, for modeling/results/weekly_picks.csv
 ASSUMED_BUDGETS_IN_BASELINE = False  # True: median-filled budgets count as real ones; False: they rank last
 BOOTSTRAP_SAMPLES = 10_000
 RANDOM_STATE = 42
@@ -282,6 +291,42 @@ def report(weeks: pd.DataFrame, rng: np.random.Generator) -> dict:
     return summary
 
 
+def pool_row(weeks: pd.DataFrame, rng: np.random.Generator) -> dict:
+    """Skill and gap numbers of one set of weeks (as in report())."""
+    counted = weeks["critic_score_counted"]
+    ceiling, random = len(weeks) + int(counted.sum()), weeks["random_points"].sum()
+    gaps = (weeks["model_points"] - weeks["baseline_points"]).to_numpy(dtype=float)
+    low, high = bootstrap_interval(gaps, rng)
+    return {
+        "weeks": len(weeks),
+        "model_skill": (weeks["model_points"].sum() - random) / (ceiling - random),
+        "baseline_skill": (weeks["baseline_points"].sum() - random) / (ceiling - random),
+        "mean_gap": gaps.mean(), "gap_low": low, "gap_high": high,
+        "one_pick_model": weeks["one_pick_model_hit"].mean(), "one_pick_budget": weeks["one_pick_budget_hit"].mean(),
+    }
+
+
+def check_expansions(movies: pd.DataFrame, weeks: pd.DataFrame, rng: np.random.Generator) -> dict:
+    """Print the comparison for all weeks and for weeks of movies without an expansion; return the
+    second one's numbers for the results log."""
+    heading("6. Check: weeks without expansions")
+    direct = movies[movies[WEEK] == movies["chart_date"]]
+    print(f"Pool without movies that expanded after their first weekend: {len(direct):,} of {len(movies):,} movies "
+          f"({len(movies) - len(direct):,} left out).")
+    direct_weeks = evaluate_weeks(direct)
+    if direct_weeks.empty:
+        print("No week has enough releases to compare.")
+        return {}
+    rows = {"all movies": pool_row(weeks, rng), "no expansions": pool_row(direct_weeks, rng)}
+    print(f"\n  {'':14} {'weeks':>6} {'model skill':>12} {'baseline skill':>15} {'mean gap (95% interval)':>27} "
+          f"{'one pick: model / budget':>26}")
+    for label, row in rows.items():
+        print(f"  {label:14} {row['weeks']:>6} {row['model_skill']:>12.2f} {row['baseline_skill']:>15.2f} "
+              f"{row['mean_gap']:>+12.2f} ({row['gap_low']:+.2f} to {row['gap_high']:+.2f})"
+              f"{row['one_pick_model']:>13.0%} / {row['one_pick_budget']:.0%}")
+    return {f"no_expansion_{key}": round(value, 3) for key, value in rows["no expansions"].items()}
+
+
 def main() -> int:
     if EVALUATE_ON not in ("cv", "holdout"):
         sys.exit(f'EVALUATE_ON must be "cv" or "holdout", not {EVALUATE_ON!r}.')
@@ -337,7 +382,9 @@ def main() -> int:
         how = weeks[column]
         print(f"  {label:24} {int((how == 'theaters').sum()):>4} / {int((how == 'row order').sum())}")
 
-    summary = report(weeks, np.random.default_rng(RANDOM_STATE))
+    rng = np.random.default_rng(RANDOM_STATE)
+    summary = report(weeks, rng)
+    summary.update(check_expansions(movies, weeks, rng))
 
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     weeks_path = OUTPUT_DIR / f"evaluation_weeks_{EVALUATE_ON}.csv"

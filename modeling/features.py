@@ -27,6 +27,8 @@ use it. chart_date, the weekend the movie first appeared on a chart, stays the
 movie's key (with movie_key) and isn't an input.
     add_derived        stateless columns built from one movie's own values
                        (release year and month, franchise flag, counts, ...).
+    add_track_record   (called by load_dataset) what a movie's distributors did
+                       with their earlier movies: see "Track records" below.
     make_preprocessor  the encoders that learn from the training data
                        (one-hot or native categories and multi-hot list
                        items). Unknown (a blank The Numbers left) is 0 in
@@ -47,6 +49,28 @@ Reports (printed by the modeling scripts, so each run shows what was done):
                                 categories and list items get their own column
                                 and which are grouped or left out.
     Encoders fitted during cross-validation print nothing.
+
+Track records (RECORD_COLUMNS): for each movie, from its distributors' movies
+booked in EARLIER weeks only (never the movie's own week or later), so a movie
+gets the same values whether or not it is in the holdout
+(.kiro/steering/holdout.md):
+    distributor_mean_gross    average log1p(booking weekend gross) of their earlier movies
+    distributor_mean_critic   average critical_score of their earlier movies; a
+                              movie only counts CRITIC_SETTLE_WEEKS weeks after it
+                              was booked, when its critic scores have settled
+    distributor_recent_movies movies they had booked in the last RECENT_WEEKS weeks
+                              (how active they are; a count since 2000 would only
+                              grow with time)
+    distributor_years         years since their first movie in the data, at most
+                              YEARS_CAP (the data starts in 2000, so a studio
+                              that was already big then looks new until it has a
+                              few years of history)
+A distributor's average starts from the average of all earlier movies and moves
+toward its own as it gets more movies (RECORD_PRIOR_WEIGHT movies' worth), so a
+distributor with one movie isn't taken at its word. A movie with several
+distributors gets the mean of their averages and the largest count and age.
+The first weeks of the data have no earlier movies: the values are blank
+(missing), which gradient boosting handles itself.
 
 Columns not used as inputs (see FEATURE_COLUMNS for the ones that are):
     Targets      inflation_adjusted_booking_weekend (the gross on booking_date),
@@ -73,6 +97,8 @@ Columns not used as inputs (see FEATURE_COLUMNS for the ones that are):
 """
 
 import json
+from bisect import bisect_right
+from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
@@ -106,6 +132,11 @@ LIST_COLUMNS = {
 # MultiHotEncoder settings of a list column that differ from the defaults. With other=True,
 # the items that don't get a column (rare, over the limit or first seen in new data) share one Other column.
 LIST_OPTIONS = {"distributors": {"min_count": MIN_DISTRIBUTOR_COUNT, "other": True}}
+# Distributor track records (see the module docstring).
+RECORD_PRIOR_WEIGHT = 10  # a distributor's average counts as this many movies of the overall average
+CRITIC_SETTLE_WEEKS = 12  # weeks after booking before a movie's critic score counts in a track record
+RECENT_WEEKS = 156  # distributor_recent_movies looks this far back (3 years)
+YEARS_CAP = 10  # distributor_years stops growing here
 # -------------------------------------------------------------------------------
 
 WEEK = "booking_date"  # the weekend a movie is booked and judged (see the module docstring)
@@ -123,7 +154,13 @@ NUMERIC_COLUMNS = [
     "release_month",
     "num_countries",
     "num_languages",
+    "distributor_mean_gross",
+    "distributor_mean_critic",
+    "distributor_recent_movies",
+    "distributor_years",
 ]
+RECORD_COLUMNS = ["distributor_mean_gross", "distributor_mean_critic", "distributor_recent_movies",
+                  "distributor_years"]
 CATEGORY_FLAGS = ["is_re_release", "is_performance", "is_event", "is_anime"]  # data/prep/categories.py
 BINARY_COLUMNS = ["budget_missing", "is_franchise", "is_us", "is_uk", "has_non_english", "opened_limited",
                   *CATEGORY_FLAGS]
@@ -144,6 +181,10 @@ DERIVED_COLUMNS = {
     "release_month": f"month of {WEEK} (1-12)",
     "num_countries": "number of countries",
     "num_languages": "number of languages",
+    "distributor_mean_gross": "earlier movies' log booking gross",
+    "distributor_mean_critic": "earlier movies' critic score",
+    "distributor_recent_movies": "movies booked in the last 3 years",
+    "distributor_years": "years since first movie (max 10)",
     "budget_missing": "True/False -> 1/0",
     "is_franchise": "1 if franchise isn't empty",
     "is_us": "1 if countries has United States",
@@ -199,6 +240,7 @@ def load_dataset(path: Path, report: bool = False) -> pd.DataFrame:
     in_release = df["still_in_release"] if "still_in_release" in df.columns else pd.Series(False, index=df.index)
     df["still_in_release"] = in_release.astype(str).str.lower().eq("true")
     df = df.sort_values([WEEK, "chart_date"], kind="stable").reset_index(drop=True)
+    df = add_track_record(df)
 
     if report:
         heading("1. Load")
@@ -219,7 +261,71 @@ def load_dataset(path: Path, report: bool = False) -> pd.DataFrame:
             note = f", {unreadable[name]} unreadable cell(s) read as []" if unreadable[name] else ""
             print(f"  {name:22} {int((lengths > 0).sum()):>6,} ({(lengths > 0).mean():6.1%}), "
                   f"{lengths.mean():4.1f} avg{note}")
+        print(f"Distributor track records made from earlier weeks only: "
+              f"{int(df['distributor_mean_gross'].isna().sum()):,} movies in the first weeks have none; "
+              f"{int((df['distributor_recent_movies'] == 0).sum()):,} movies ({(df['distributor_recent_movies'] == 0).mean():.1%}) "
+              f"come from a distributor with no movie in the last {RECENT_WEEKS // 52} years.")
     return df
+
+
+ALL = object()  # key of the all-movies totals in add_track_record
+
+
+def add_track_record(df: pd.DataFrame) -> pd.DataFrame:
+    """df plus RECORD_COLUMNS: what each movie's distributors did with their movies
+    booked in earlier weeks (see "Track records" in the module docstring). df must be
+    sorted by WEEK and have the booking weekend gross, critical_score and distributors."""
+    out = df.copy()
+    weeks = list(out[WEEK])
+    if any(a > b for a, b in zip(weeks, weeks[1:])):
+        raise SystemExit(f"add_track_record needs the movies sorted by {WEEK}.")
+    gross = np.log1p(pd.to_numeric(out[TARGETS["booking_weekend"]], errors="coerce")).to_numpy()
+    critic = pd.to_numeric(out[TARGETS["critic_score"]], errors="coerce").to_numpy()
+    names = [items or [UNKNOWN] for items in out["distributors"]]
+    settle, recent_window = pd.Timedelta(weeks=CRITIC_SETTLE_WEEKS), pd.Timedelta(weeks=RECENT_WEEKS)
+
+    # Per distributor: movies and sum of log gross (earlier weeks), movies and sum of critic score
+    # (settled), their booking dates in order, and their first one. ALL holds the sums over every movie.
+    gross_n, gross_sum = defaultdict(int), defaultdict(float)
+    critic_n, critic_sum = defaultdict(int), defaultdict(float)
+    booked, first = defaultdict(list), {}
+    values = {column: np.full(len(out), np.nan) for column in RECORD_COLUMNS}
+
+    def average(total: float, count: int, prior: float) -> float:
+        return (total + RECORD_PRIOR_WEIGHT * prior) / (count + RECORD_PRIOR_WEIGHT)
+
+    settled_up_to = 0  # rows before this have had their critic score added
+    by_week = out.groupby(WEEK, sort=True).indices  # week -> row positions
+    for week in sorted(by_week):
+        while settled_up_to < len(out) and weeks[settled_up_to] + settle <= week:
+            k = settled_up_to
+            if not np.isnan(critic[k]):
+                for name in set(names[k]) | {ALL}:
+                    critic_n[name] += 1
+                    critic_sum[name] += critic[k]
+            settled_up_to += 1
+        gross_prior = gross_sum[ALL] / gross_n[ALL] if gross_n[ALL] else np.nan
+        critic_prior = critic_sum[ALL] / critic_n[ALL] if critic_n[ALL] else np.nan
+        rows = by_week[week]
+        for i in rows:
+            mine = names[i]
+            values["distributor_mean_gross"][i] = np.mean([average(gross_sum[d], gross_n[d], gross_prior) for d in mine])
+            values["distributor_mean_critic"][i] = np.mean([average(critic_sum[d], critic_n[d], critic_prior)
+                                                            for d in mine])
+            values["distributor_recent_movies"][i] = max(
+                len(booked[d]) - bisect_right(booked[d], week - recent_window) for d in mine)
+            values["distributor_years"][i] = max(
+                min(YEARS_CAP, (week - first[d]).days / 365.25) if d in first else 0.0 for d in mine)
+        for i in rows:  # only now do this week's movies join the history
+            for name in set(names[i]) | {ALL}:
+                gross_n[name] += 1
+                gross_sum[name] += gross[i]
+            for name in set(names[i]):
+                booked[name].append(week)
+                first.setdefault(name, week)
+    for column, array in values.items():
+        out[column] = array
+    return out
 
 
 def holdout_split(df: pd.DataFrame, is_sample: bool = False,
@@ -297,7 +403,8 @@ def describe_folds(folds: list, dates: pd.Series, fold_scores: list[str] | None 
 # ---------------------------------------------------------------------------
 def add_derived(df: pd.DataFrame) -> pd.DataFrame:
     """Model inputs (FEATURE_COLUMNS) built from final_dataset.csv's columns.
-    Each row only uses its own values, so this is safe before splitting."""
+    Each row only uses its own values, so this is safe before splitting. (The
+    RECORD_COLUMNS were already made by load_dataset from earlier movies.)"""
     out = df.copy()
     out["release_year"] = out[WEEK].dt.year
     out["release_month"] = out[WEEK].dt.month
@@ -397,6 +504,28 @@ class MultiHotEncoder(BaseEstimator, TransformerMixin):
     def get_feature_names_out(self, input_features=None):
         names = [f"{self.feature_name_in_}={item}" for item in self.items_]
         return np.array(names + ([f"{self.feature_name_in_}=Other"] if self.has_other_ else []), dtype=object)
+
+
+class FillEmptyColumns(BaseEstimator, TransformerMixin):
+    """Numeric columns passed through as they are, except any column that is blank
+    for every training row, which becomes 0. Gradient boosting fails on such a
+    column, and it happens when a fold's training part is the first weeks of the
+    data (no critic score has settled yet: distributor_mean_critic) or a sample."""
+
+    def fit(self, X, y=None):
+        values = np.asarray(X, dtype=float)
+        self.empty_ = np.isnan(values).all(axis=0)
+        self.feature_names_in_ = np.asarray(X.columns if isinstance(X, pd.DataFrame) else range(values.shape[1]),
+                                            dtype=object)
+        return self
+
+    def transform(self, X):
+        values = np.array(X, dtype=float)
+        values[:, self.empty_] = 0.0
+        return values
+
+    def get_feature_names_out(self, input_features=None):
+        return self.feature_names_in_
 
 
 class KnownOneHotEncoder(BaseEstimator, TransformerMixin):
@@ -500,7 +629,7 @@ def make_preprocessor(native_categories: bool = False, exclude=()) -> ColumnTran
                              [BUDGET, "budget_missing"]))
         numeric = [c for c in numeric if c not in (BUDGET, "budget_missing")]
     if numeric:
-        transformers.append(("numeric", "passthrough", numeric))
+        transformers.append(("numeric", FillEmptyColumns(), numeric))
     if native_categories and categorical:
         transformers.append(("categories", native_category_encoder(), categorical))
     elif categorical:
