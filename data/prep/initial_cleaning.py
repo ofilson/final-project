@@ -63,6 +63,14 @@ What changes (columns not listed are kept as they are, in the same order):
     Title        movie_name, else tmdb_title when the box office row has none.
     Lists        list columns become JSON arrays, e.g. ["Action", "Drama"]
                  (read back with json.loads). An empty list is [].
+    Critics      metascore and rotten_tomatoes: from CRITIC_SCORE_OVERRIDES_PATH
+                 (critic_score_overrides.csv: scores found by hand, matched on
+                 chart_date and movie_name; a blank cell changes nothing),
+                 else OMDb, else WIKIDATA_SCORES_PATH (wikidata_scores.csv,
+                 made by data/import/get_critic_scores_wikidata.py; skipped
+                 if it isn't there). metascore_source and
+                 rotten_tomatoes_source say which ("override", "omdb",
+                 "wikidata"; blank if none had it). imdb_rating is OMDb's only.
     Awards       awards becomes awards_score: 0.2 per nomination + 0.8 per win.
     Flags        still_in_release (replaces scraped_at): True when the movie
                  opened less than STILL_IN_RELEASE_WEEKS before it was scraped,
@@ -122,6 +130,8 @@ MOVIE_DATA_PATH = data_file("movie_data.csv")
 CLEANED_PATH = data_file("movie_data_cleaned.csv")
 WIDE_WEEKENDS_PATH = data_file("wide_weekends.csv")  # made by make_wide_weekends.py; joined for the booking_ columns
 REVIEW_LOG_PATH = data_file("match_review_log.csv")  # movies reviewed in fix_matches.py; never flagged
+WIKIDATA_SCORES_PATH = data_file("wikidata_scores.csv")  # made by get_critic_scores_wikidata.py; optional
+CRITIC_SCORE_OVERRIDES_PATH = Path(__file__).resolve().parent / "critic_score_overrides.csv"  # scores found by hand
 WIDE_RELEASE_SHARE = 0.9  # opening theaters / max theaters at or above this counts as a wide release
 MIN_MOVIES_FOR_FACTOR = 5  # fewer wide releases than this in a year: use all of that year's movies
 NOMINATION_POINTS = 0.2
@@ -520,7 +530,60 @@ def booking_columns(df: pd.DataFrame, wide: pd.DataFrame, factor: pd.Series) -> 
     }
 
 
-def clean(df: pd.DataFrame, wide: pd.DataFrame, reviewed: pd.Series | None = None
+CRITIC_COLUMNS = ["metascore", "rotten_tomatoes"]  # the ones Wikidata and the overrides file can fill
+
+
+def load_extra_scores(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """(Wikidata's scores, the hand-found ones) for each row of df, blank where there is
+    none. Both are optional files."""
+    wikidata = pd.DataFrame(index=df.index, columns=CRITIC_COLUMNS, dtype=float)
+    if WIKIDATA_SCORES_PATH.exists():
+        found = pd.read_csv(WIKIDATA_SCORES_PATH, dtype=str, keep_default_na=False, encoding="utf-8-sig")
+        found = found.drop_duplicates(["movie_key", "chart_date"])
+        joined = df[["movie_key", "chart_date"]].merge(found, how="left", on=["movie_key", "chart_date"])
+        joined.index = df.index
+        for column in CRITIC_COLUMNS:
+            wikidata[column] = pd.to_numeric(joined[f"wikidata_{column}"], errors="coerce")
+    else:
+        print(f"({WIKIDATA_SCORES_PATH.name} not found; critic scores are OMDb's only. "
+              f"data/import/get_critic_scores_wikidata.py makes it.)")
+
+    overrides = pd.DataFrame(index=df.index, columns=CRITIC_COLUMNS, dtype=float)
+    if CRITIC_SCORE_OVERRIDES_PATH.exists():
+        table = pd.read_csv(CRITIC_SCORE_OVERRIDES_PATH, dtype=str, keep_default_na=False, encoding="utf-8-sig")
+        dates = df["chart_date"].astype("string").str[:10]
+        names = df["movie_name"].fillna(optional(df, "tmdb_title")).fillna("").astype(str).str.strip()
+        unmatched = []
+        for row in table.itertuples(index=False):
+            date, name = row.chart_date.strip(), row.movie_name.strip()
+            match = (dates == date) & (names == name)
+            if not match.any():
+                same_name = sorted(set(dates[names == name].dropna()))
+                hint = f", the movie's chart_date is {' or '.join(same_name)}" if same_name else ""
+                unmatched.append(f"{name} ({date}{hint})")
+                continue
+            for column in CRITIC_COLUMNS:
+                value = pd.to_numeric(getattr(row, column).replace("%", "").split("/")[0].strip(), errors="coerce")
+                if pd.notna(value):
+                    overrides.loc[match, column] = value
+        if unmatched:
+            print(f"WARNING: {len(unmatched)} row(s) in {CRITIC_SCORE_OVERRIDES_PATH.name} match no movie "
+                  f"(chart_date must be YYYY-MM-DD): {', '.join(unmatched[:10])}")
+    return wikidata, overrides
+
+
+def critic_columns(df: pd.DataFrame, wikidata: pd.DataFrame, overrides: pd.DataFrame) -> dict[str, dict[str, pd.Series]]:
+    """The replacements for metascore and rotten_tomatoes (see "Critics" in the module docstring)."""
+    out = {}
+    for column in CRITIC_COLUMNS:
+        value, source = first_filled([("override", overrides[column]), ("omdb", first_number(df[column])),
+                                      ("wikidata", wikidata[column])])
+        out[column] = {column: pd.to_numeric(value, errors="coerce"), f"{column}_source": source}
+    return out
+
+
+def clean(df: pd.DataFrame, wide: pd.DataFrame, reviewed: pd.Series | None = None,
+          extra_scores: tuple[pd.DataFrame, pd.DataFrame] | None = None
           ) -> tuple[pd.DataFrame, pd.DataFrame, pd.Series]:
     """Return (cleaned data, inflation factor per year, why each TMDB match looks wrong).
     wide is wide_weekends.csv (see load_wide_weekends). Movies marked in reviewed aren't
@@ -594,8 +657,7 @@ def clean(df: pd.DataFrame, wide: pd.DataFrame, reviewed: pd.Series | None = Non
         "tmdb_spoken_languages": {"languages": languages, "languages_source": languages_source},
         "tmdb_production_companies": {"companies": companies, "companies_source": companies_source},
         "imdb_rating": {"imdb_rating": (first_number(df["imdb_rating"]) * 10).round(1)},
-        "metascore": {"metascore": first_number(df["metascore"])},
-        "rotten_tomatoes": {"rotten_tomatoes": first_number(df["rotten_tomatoes"])},
+        **critic_columns(df, *(extra_scores or load_extra_scores(df))),
         "awards": {"awards_score": df["awards"].map(awards_score)},
     }
     for name in COMMA_LIST_COLUMNS:
@@ -625,7 +687,8 @@ def print_summary(raw: pd.DataFrame, cleaned: pd.DataFrame, factors: pd.DataFram
         print(f"WARNING: no factor for {', '.join(missing)}; their adjusted opening weekend, booking weekend and budget are blank.")
 
     print("\nSource of each merged column (<NA> = no source had it):")
-    for name in ("budget", "rating", "runtime", "genres", "countries", "languages", "companies"):
+    for name in ("budget", "rating", "runtime", "genres", "countries", "languages", "companies",
+                 *CRITIC_COLUMNS):
         print(f"  {name + '_source:':19}", cleaned[f"{name}_source"].value_counts(dropna=False).to_dict())
     print("Rating:", cleaned["rating"].value_counts(dropna=False).to_dict())
     for column in ("rating", "omdb_rated"):

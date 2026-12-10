@@ -26,6 +26,8 @@ data/final_dataset.csv
 data/category_review.csv
 data/budget_review.csv
 data/budget_wikidata_review.csv
+data/wikidata_scores.csv
+data/missing_critic_scores.csv
 data/backups/
 data/sample_data/backups/
 data/import/cache/
