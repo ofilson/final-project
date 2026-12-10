@@ -1,4 +1,12 @@
-chart_date,movie_name,budget,note
-2025-03-07,Eephus,,TMDB budget of about $175M for a small indie baseball film; unknown
-2001-06-29,The Closet,,TMDB budget of about $200M for a French comedy (likely francs); unknown
-2016-06-03,A Aa,,TMDB budget of about $120M for a Telugu romantic comedy (likely rupees); unknown
+﻿chart_date,movie_name,budget,note
+07-03-25,Eephus,,TMDB budget of about $175M for a small indie baseball film; unknown
+06-29-01,The Closet,14500000,"Wikipedia, original was in french francs"
+03-06-16,A Aa,2698345,"Source wikipedia, ₹25 crore"
+12-25-09,3 Idiots,5937437,Based of wikipedia number of ₹55 crore
+09-09-22,Brahmastra Part 1: Shiva,13494137.50,Based of wikipedia number of ₹375 crore for all three movies (part 1)
+05-07-24,Kill,4317084,Based on wikipedia number of ₹40 crore
+11-14-08,Dostana,4317789.29,Based on wikipedia number of ₹40 crore
+07-11-08,JCVD,12000000,Based on wikipedia number of $12 million
+08-27-21,A Rescue of Little Eggs,1150000,Based on wikipedia number of $1.15 million
+08-03-24,YOLO,14000000,Based on imdb number of CN¥100 million
+06-06-03,The Eye,2510000,"Based on wikipedia number of S$4,500,000"
