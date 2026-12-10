@@ -383,7 +383,9 @@ def budget_overrides(df: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
             continue
         match = (dates == date) & (names == row.movie_name.strip())
         if not match.any():
-            unmatched.append(f"{row.movie_name} ({date})")
+            same_name = sorted(set(dates[names == row.movie_name.strip()].dropna()))
+            hint = f", the movie's chart_date is {' or '.join(same_name)}" if same_name else ""
+            unmatched.append(f"{row.movie_name} ({date}{hint})")
             continue
         named |= match
         budget = pd.to_numeric(row.budget.replace(",", "").replace("$", "").strip(), errors="coerce")
