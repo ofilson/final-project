@@ -10,17 +10,21 @@ Rows dropped (before anything is filled, so medians only use the movies kept):
     suspect match      tmdb_suspect_match is True: its tmdb_ columns may
                        describe another movie. Review them with
                        data/import/fix_matches.py to keep the movie.
-    no opening weekend inflation_adjusted_opening_weekend is blank: it is the
+    no booking weekend inflation_adjusted_booking_weekend is blank: it is the
                        box office model's target.
+    pending            the movie opened in under 200 theaters less than 12 weeks
+                       ago and may still expand (see make_wide_weekends.py), so
+                       its booking_date and booking weekend gross aren't final.
+                       They are all recent movies, in the holdout period.
     re-entry           the same movie_key opened less than a year earlier (a
                        film coming back onto the chart): the same film with the
                        same scores, so only its first appearance is kept. See
                        data/prep/categories.py.
 
 Movies still in release (opened fewer than 12 weeks before they were scraped)
-are kept, with still_in_release = True. Their opening weekend, the box office
-target, is final; their total box office, legs and critic scores may still
-change. They are the most recent movies, so they fall in the holdout (after
+are kept, with still_in_release = True. Their booking weekend gross, the box
+office target, is final (the ones where it isn't are the pending movies, dropped
+above); their total box office, legs and critic scores may still change. They are the most recent movies, so they fall in the holdout (after
 HOLDOUT_START in modeling/features.py), never in training. They aren't used as
 a reference for anything else here: the critic score percentiles and the
 budget and runtime medians come from the movies that are out of release, and
@@ -66,7 +70,11 @@ What changes (columns not listed are kept as they are, in the same order):
                  genre_source (after genre) says which: "the-numbers", "tmdb"
                  or "default" (Unknown).
     Unknown      genre (when TMDB has none either), subgenre, source,
-                 production_method and creative_type: blank becomes "Unknown".
+                 production_method, creative_type and distributor: blank
+                 becomes "Unknown". Distributor is blank for event screenings
+                 with no release line (Met Opera, concert films). It is kept as
+                 the name from The Numbers; grouping it for the model is done in
+                 modeling/features.py.
     Runtime      running_time, when missing, is the median runtime of movies
                  of the same genre; runtime_source is "median" there.
     Language     tmdb_original_language, when missing, is the first code in
@@ -77,14 +85,20 @@ What changes (columns not listed are kept as they are, in the same order):
                  budget_multiplier: box office / budget, an outcome, and
                  meaningless where the budget is a median.
                  tmdb_suspect_match: always False once those rows are dropped.
+                 pending: the same, always False.
                  awards_score: incomplete for recent movies (awards season
                  comes later) and it mostly follows the critic scores. It is
                  still in movie_data_cleaned.csv.
-    Kept         inflation_adjusted_opening_weekend and legs are outcomes (known
-                 only after release), kept as prediction targets, not inputs.
-                 opening_theaters: announced only days before release, so it
-                 isn't a model input; modeling/evaluate.py uses it to break
-                 ties between equally ranked movies.
+    Kept         inflation_adjusted_booking_weekend, inflation_adjusted_opening_weekend
+                 and legs are outcomes (known only after release), kept as
+                 prediction targets, not inputs. booking_date is the weekend
+                 the first one is for; booking_rule and booking_theaters say how
+                 it was found and how many theaters it played in.
+                 opening_theaters and booking_theaters: announced only days
+                 before release, so they aren't model inputs; modeling/evaluate.py
+                 uses them to break ties between equally ranked movies.
+                 opened_limited (the movie opened before booking_date) is known
+                 before booking and is a model input.
     Kept blank   tmdb_id and tmdb_original_title (11 or so movies never found
                  on TMDB; ids aren't model inputs).
     Kept as []   list columns (franchise, the settings, the tmdb_ crew lists,
@@ -131,10 +145,10 @@ UNKNOWN = "Unknown"
 # ------------------------------------------------------------------------------
 
 CRITIC_SCORES = ["imdb_rating", "metascore", "rotten_tomatoes"]  # all out of 100 after initial_cleaning.py
-UNKNOWN_COLUMNS = ["subgenre", "source", "production_method", "creative_type"]
+UNKNOWN_COLUMNS = ["subgenre", "source", "production_method", "creative_type", "distributor"]
 NONE_SOURCE_COLUMNS = ["genres_source", "languages_source", "companies_source", "countries_source"]
 DROPPED_COLUMNS = ["max_theaters", "avg_theater_run", "budget_multiplier",
-                   "awards_score", "tmdb_suspect_match"]
+                   "awards_score", "tmdb_suspect_match", "pending"]
 
 # TMDB genre -> The Numbers' genre. TV Movie has no match and is skipped.
 TMDB_TO_NUMBERS_GENRE = {
@@ -166,7 +180,11 @@ REQUIRED_COLUMNS = [
     "chart_date",
     "companies",
     "production_method",
-    "inflation_adjusted_opening_weekend",
+    "inflation_adjusted_booking_weekend",
+    "booking_date",
+    "booking_theaters",
+    "opened_limited",
+    "pending",
     "still_in_release",
     "tmdb_suspect_match",
     "genre",
@@ -271,15 +289,17 @@ def kept_rows(df: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int]]:
     dropped for more than one reason is counted under the first."""
     no_score = df[CRITIC_SCORES].apply(pd.to_numeric, errors="coerce").isna().all(axis=1)
     suspect = df["tmdb_suspect_match"].fillna("").str.strip().str.lower() == "true"
-    no_opening = pd.to_numeric(df["inflation_adjusted_opening_weekend"], errors="coerce").isna()
+    no_booking = pd.to_numeric(df["inflation_adjusted_booking_weekend"], errors="coerce").isna()
+    pending = df["pending"].fillna("").str.strip().str.lower() == "true"
     re_entry = categories.re_entries(df)
     dropped = {
         "no critic score": int(no_score.sum()),
         "suspect match": int((suspect & ~no_score).sum()),
-        "no opening weekend": int((no_opening & ~suspect & ~no_score).sum()),
-        "re-entry": int((re_entry & ~no_opening & ~suspect & ~no_score).sum()),
+        "no booking weekend": int((no_booking & ~suspect & ~no_score).sum()),
+        "pending": int((pending & ~no_booking & ~suspect & ~no_score).sum()),
+        "re-entry": int((re_entry & ~pending & ~no_booking & ~suspect & ~no_score).sum()),
     }
-    return df[~no_score & ~suspect & ~no_opening & ~re_entry], dropped
+    return df[~no_score & ~suspect & ~no_booking & ~pending & ~re_entry], dropped
 
 
 def budget_overrides(df: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
@@ -390,7 +410,7 @@ def print_summary(raw: pd.DataFrame, result: pd.DataFrame, dropped: dict[str, in
     kept = result["still_in_release"]
     if kept.any():
         dates = pd.to_datetime(result.loc[kept, "chart_date"])
-        print(f"Still in release (kept, flagged; opening weekend final, critic scores may change): {int(kept.sum()):,}, "
+        print(f"Still in release (kept, flagged; booking weekend final, critic scores may change): {int(kept.sum()):,}, "
               f"released {dates.min():%Y-%m-%d} to {dates.max():%Y-%m-%d}")
     print(f"Dropped: {', '.join(c for c in raw.columns if c not in result.columns)}")
     print(f"Added:   {', '.join(c for c in result.columns if c not in raw.columns)}")
