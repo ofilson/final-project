@@ -71,9 +71,11 @@ Columns not used as inputs (see FEATURE_COLUMNS for the ones that are):
     Gen 1        tmdb_keywords, companies beyond the top ones, and the people
                  columns (cast and crew, names and ids): too many values that
                  each appear in only a few movies. See FUTURE_ENHANCEMENTS.md.
-                 production_detail: many of its labels are only known after
-                 release ("Famously Bad") or from watching the film ("Scene in
-                 End Credits", "Unnamed Character").
+    Labels       production_detail labels outside PRODUCTION_DETAIL_LABELS:
+                 only known after release ("Famously Bad", "Remade") or from
+                 watching the film ("Scene in End Credits", "Unnamed
+                 Character"). The allowlisted ones (known from the
+                 announcement, credits or marketing) are a list input.
 """
 
 import json
@@ -108,6 +110,57 @@ LIST_COLUMNS = {
     "time_period_setting": 15,
     "companies": 30,
     "distributors": None,
+    "production_detail": None,
+}
+# production_detail labels a booker could know before release (announcement, credits, marketing)
+# -> the label the model sees. Rare labels of one kind are merged into a shared label, so they
+# reach MIN_LIST_ITEM_COUNT together. Every other label is dropped (see the module docstring).
+# The spellings are The Numbers' ("Shor-for-Shot Remake" included).
+PRODUCTION_DETAIL_LABELS = {
+    # Remakes, sequels and reboots
+    "Remake": "Remake",
+    "Foreign-Language Remake": "Foreign-Language Remake",
+    "Live Action Remake": "Live Action Remake",
+    "Director Remaking Their Own Movie": "Remake Variant",
+    "Remake with a Different Genre": "Remake Variant",
+    "Remake with Returning Cast Member": "Remake Variant",
+    "Shor-for-Shot Remake": "Remake Variant",
+    "Reimagining": "Remake Variant",
+    "Reboot": "Reboot",
+    "Legacy Sequel": "Legacy Sequel",
+    "Prequel": "Prequel",
+    "Sequels Without Their Original Stars": "Sequel Recast",
+    "Sequel With Lead Character Recast": "Sequel Recast",
+    "Sequels With Returning Stars": "Sequel Variant",
+    "Sequel With Returning Stars Playing New Characters": "Sequel Variant",
+    "Standalone Sequel": "Sequel Variant",
+    "Inbetwequel": "Sequel Variant",
+    "Midquel": "Sequel Variant",
+    "Secret Sequel": "Sequel Variant",
+    "Sequels Shot Concurrently": "Sequel Variant",
+    "Franchise Crossover": "Sequel Variant",
+    "Same Role": "Same Role",
+    # Credits
+    "Directing Yourself": "Directing Yourself",
+    "Screenplay Written By the Star": "Screenplay Written By the Star",
+    "Actors Making Their Directorial Debut": "Actors Making Their Directorial Debut",
+    "F-Rated": "F-Rated",
+    "Family Affair": "Family Affair",
+    # Premise and marketing
+    "Animal Lead": "Animal Lead",
+    "Ensemble": "Ensemble",
+    "Motion Capture Performance": "Motion Capture Performance",
+    "Visual Effects": "Visual Effects",
+    "Bollywood": "Bollywood",
+    "Foreign Language": "Foreign Language",
+    "Found Footage": "Found Footage",
+    "Segments": "Segments",
+    "Autobiographical": "Autobiographical",
+    "Non-Drama Biographies": "Non-Drama Biographies",
+    "Agitprop": "Agitprop",
+    # Production history
+    "Development Hell": "Development Hell",
+    "Posthumous Release": "Posthumous Release",
 }
 # MultiHotEncoder settings of a list column that differ from the defaults. With other=True,
 # the items that don't get a column (rare, over the limit or first seen in new data) share one Other column.
@@ -420,7 +473,13 @@ def add_derived(df: pd.DataFrame) -> pd.DataFrame:
     for flag in ["opened_limited", *CATEGORY_FLAGS]:
         out[flag] = out[flag].astype(str).str.lower().eq("true").astype(int)
     out[CALENDAR_COLUMNS] = calendar_columns(out[WEEK])
+    out["production_detail"] = out["production_detail"].map(allowed_production_details)
     return out[FEATURE_COLUMNS]
+
+
+def allowed_production_details(labels: list) -> list:
+    """A movie's production_detail labels -> the PRODUCTION_DETAIL_LABELS it has, renamed, each once."""
+    return sorted({PRODUCTION_DETAIL_LABELS[label] for label in labels if label in PRODUCTION_DETAIL_LABELS})
 
 
 def describe_features(train_X: pd.DataFrame, holdout_X: pd.DataFrame) -> None:
