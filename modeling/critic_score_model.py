@@ -37,7 +37,7 @@ import pandas as pd
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from features import (HOLDOUT_START, TARGETS, add_derived, dataset_path, describe_features,  # noqa: E402
+from features import (HOLDOUT_START, TARGETS, WEEK, add_derived, dataset_path, describe_features,  # noqa: E402
                       describe_preprocessor, heading, holdout_split, load_dataset, weekend_folds)
 from training import (OUTPUT_DIR, describe_importances, describe_model, last_fold_rmse, log_result,  # noqa: E402
                       out_of_fold,
@@ -48,7 +48,7 @@ IS_SAMPLE_RUN = False  # True: use data/sample_data/sample_final_dataset.csv ins
 DATASET_PATH = dataset_path(IS_SAMPLE_RUN)
 MODEL = "hgb"  # "tree" (gen 1) or "hgb" (gen 2)
 EXCLUDE_COLUMNS = ["subgenre"]  # input columns (features.FEATURE_COLUMNS) to leave out, e.g. ["subgenre"]
-RUN_NOTE = "step 2 + no subgenre"  # what changed in this run, for modeling/results/cv_scores.csv
+RUN_NOTE = "step 3: booking_date weeks, opened_limited, distributors"  # what changed in this run, for modeling/results/cv_scores.csv
 SCORE_HOLDOUT = False  # True only for the final run (see .kiro/steering/holdout.md)
 CV_SPLITS = 5  # time-ordered folds; keep the same in box_office_model.py for evaluate.py
 RANDOM_STATE = 42
@@ -110,9 +110,9 @@ def main() -> int:
     print(f"with {CV_SPLITS} time-ordered folds of whole weekends: each trains on earlier movies and is scored "
           f"on the next block.")
     train_y = train[TARGET]
-    folds = weekend_folds(train["chart_date"], CV_SPLITS)
+    folds = weekend_folds(train[WEEK], CV_SPLITS)
     search = tune(MODEL, grid, train_X, train_y, folds, RANDOM_STATE, EXCLUDE_COLUMNS)
-    report_tuning(search, folds, train["chart_date"])
+    report_tuning(search, folds, train[WEEK])
     describe_preprocessor(search.best_estimator_.named_steps["features"])
 
     heading("6. Out-of-fold predictions")
@@ -121,7 +121,7 @@ def main() -> int:
     cv_scores = scores(oof_actual, oof_predicted)
     print_scores(f"Every fold's scoring movies ({len(oof):,}), each predicted by the model of its fold:",
                  cv_scores, oof_actual, oof_predicted)
-    ranking = week_ranking(train["chart_date"].iloc[oof["row"]], oof_actual, oof_predicted)
+    ranking = week_ranking(train[WEEK].iloc[oof["row"]], oof_actual, oof_predicted)
     print_week_ranking(ranking, "critic score")
     describe_model(search.best_estimator_)
     describe_importances(last_fold_model, train_X, train_y, folds, TOP_FEATURES, RANDOM_STATE)
@@ -141,6 +141,7 @@ def main() -> int:
         pd.DataFrame({
             "movie_key": holdout["movie_key"],
             "chart_date": holdout["chart_date"].dt.date,
+            WEEK: holdout[WEEK].dt.date,
             "still_in_release": holdout["still_in_release"],
             "actual": holdout[TARGET],
             "predicted": predicted.round(1),

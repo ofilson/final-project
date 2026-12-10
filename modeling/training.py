@@ -18,7 +18,7 @@ Steps:
                            predictions evaluate.py scores when EVALUATE_ON = "cv",
                            and the last fold's model gives the importances.
     week_ranking           how well the out-of-fold predictions rank each week's
-                           releases against each other, which is what
+                           (booking_date) releases against each other, which is what
                            evaluate.py's picks depend on (RMSE averages over
                            all movies, most of them small).
     describe_importances   permutation importance on the last fold's scoring
@@ -42,7 +42,7 @@ from sklearn.model_selection import GridSearchCV
 from sklearn.pipeline import Pipeline
 from sklearn.tree import DecisionTreeRegressor
 
-from features import describe_folds, make_preprocessor, native_category_positions, used_columns
+from features import WEEK, describe_folds, make_preprocessor, native_category_positions, used_columns
 
 RESULTS_DIR = Path(__file__).resolve().parent / "results"  # committed: the record of every real run
 OUTPUT_DIR = Path(__file__).resolve().parent / "output"  # not committed: models and predictions
@@ -190,6 +190,7 @@ def save_outputs(name: str, search: GridSearchCV, train: pd.DataFrame, oof: pd.D
     pd.DataFrame({
         "movie_key": rows["movie_key"].to_numpy(),
         "chart_date": rows["chart_date"].dt.date.to_numpy(),
+        WEEK: rows[WEEK].dt.date.to_numpy(),
         "fold": oof["fold"].to_numpy(),
         "actual": rows[target].to_numpy(),
         "predicted": predicted,

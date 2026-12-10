@@ -1,19 +1,21 @@
-"""Box office model: predicts opening weekend from what is known before release.
+"""Box office model: predicts the booking weekend gross from what is known before release.
 
-Predicts inflation_adjusted_opening_weekend from the features in features.py
-(budget, runtime, release date, rating, genre, source, studio, ...). None of
-them are only known after release, so the model could help a theater choose
-films to book.
+Predicts inflation_adjusted_booking_weekend from the features in features.py
+(budget, runtime, release date, rating, genre, source, distributors, studio,
+...). None of them are only known after release, so the model could help a
+theater choose films to book.
 
-Why opening weekend: it is the gross on the weekend chart where the movie was
-new, so it is this run's for re-releases and events as well as new releases.
-The domestic total on The Numbers' movie page is likely a re-release's lifetime
-total. See FUTURE_ENHANCEMENTS.md.
+Why the booking weekend: it is the gross on the weekend a theater would book
+the movie, which is the weekend chart where it was new, or for a movie that
+opened in a few theaters and expanded, the first weekend with 200+ theaters
+(booking_date). It is this run's gross for re-releases and events as well as
+new releases; the domestic total on The Numbers' movie page is likely a
+re-release's lifetime total. See FUTURE_ENHANCEMENTS.md.
 
 How it works:
     Model      MODEL: "tree" (gen 1, one decision tree) or "hgb" (gen 2,
                gradient boosting); see training.py.
-    Target     log1p(opening weekend). It runs from thousands of dollars to
+    Target     log1p(booking weekend gross). It runs from thousands of dollars to
                hundreds of millions, and on raw dollars the model would mostly
                fit the blockbusters. Predictions are turned back into dollars
                for reporting.
@@ -22,7 +24,7 @@ How it works:
                each fold trains on earlier movies and is scored on the next
                block of releases, the same way the model is used. The best
                settings are then refit on all training movies.
-    Metric     RMSE of log opening weekend (lower is better). It treats being
+    Metric     RMSE of log booking weekend gross (lower is better). It treats being
                off by 2x the same at $1M and at $100M. Also reported: R2 on the
                log scale, MAE in dollars, and the median error factor (half of
                the movies are predicted within this factor, e.g. 1.8 = within
@@ -54,7 +56,7 @@ import pandas as pd
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from features import (HOLDOUT_START, TARGETS, add_derived, dataset_path, describe_features,  # noqa: E402
+from features import (HOLDOUT_START, TARGETS, WEEK, add_derived, dataset_path, describe_features,  # noqa: E402
                       describe_preprocessor, heading, holdout_split, load_dataset, weekend_folds)
 from training import (OUTPUT_DIR, describe_importances, describe_model, last_fold_rmse, log_result,  # noqa: E402
                       out_of_fold,
@@ -65,7 +67,7 @@ IS_SAMPLE_RUN = False  # True: use data/sample_data/sample_final_dataset.csv ins
 DATASET_PATH = dataset_path(IS_SAMPLE_RUN)
 MODEL = "hgb"  # "tree" (gen 1) or "hgb" (gen 2)
 EXCLUDE_COLUMNS = ["subgenre"]  # input columns (features.FEATURE_COLUMNS) to leave out, e.g. ["subgenre"]
-RUN_NOTE = "step 2 + no subgenre"  # what changed in this run, for modeling/results/cv_scores.csv
+RUN_NOTE = "step 3: booking weekend target, booking_date weeks, opened_limited, distributors"  # what changed in this run, for modeling/results/cv_scores.csv
 SCORE_HOLDOUT = False  # True only for the final run (see .kiro/steering/holdout.md)
 CV_SPLITS = 5  # time-ordered folds; keep the same in critic_score_model.py for evaluate.py
 RANDOM_STATE = 42
@@ -85,7 +87,7 @@ PARAM_GRIDS = {
 TOP_FEATURES = 20  # permutation importances printed
 # ------------------------------------------------------------------------------
 
-TARGET = TARGETS["opening_weekend"]
+TARGET = TARGETS["booking_weekend"]
 NAME = f"box_office_{MODEL}"
 
 
@@ -123,18 +125,18 @@ def main() -> int:
     print(f"with {CV_SPLITS} time-ordered folds of whole weekends: each trains on earlier movies and is scored "
           f"on the next block.")
     train_y = np.log1p(train[TARGET])
-    folds = weekend_folds(train["chart_date"], CV_SPLITS)
+    folds = weekend_folds(train[WEEK], CV_SPLITS)
     search = tune(MODEL, grid, train_X, train_y, folds, RANDOM_STATE, EXCLUDE_COLUMNS)
-    report_tuning(search, folds, train["chart_date"], unit=" (log)")
+    report_tuning(search, folds, train[WEEK], unit=" (log)")
     describe_preprocessor(search.best_estimator_.named_steps["features"])
 
     heading("6. Out-of-fold predictions")
     oof, last_fold_model = out_of_fold(search, train_X, train_y, folds)
     cv_scores = scores(train[TARGET].iloc[oof["row"]], oof["predicted"].to_numpy())
     print_scores(f"Every fold's scoring movies ({len(oof):,}), each predicted by the model of its fold:", cv_scores)
-    ranking = week_ranking(train["chart_date"].iloc[oof["row"]], train[TARGET].iloc[oof["row"]],
+    ranking = week_ranking(train[WEEK].iloc[oof["row"]], train[TARGET].iloc[oof["row"]],
                            oof["predicted"].to_numpy())
-    print_week_ranking(ranking, "opening weekend")
+    print_week_ranking(ranking, "booking weekend")
     describe_model(search.best_estimator_)
     describe_importances(last_fold_model, train_X, train_y, folds, TOP_FEATURES, RANDOM_STATE)
     save_outputs(NAME, search, train, oof, TARGET, np.expm1(oof["predicted"].to_numpy()).round())
@@ -147,6 +149,7 @@ def main() -> int:
         pd.DataFrame({
             "movie_key": holdout["movie_key"],
             "chart_date": holdout["chart_date"].dt.date,
+            WEEK: holdout[WEEK].dt.date,
             "actual": holdout[TARGET],
             "predicted": np.expm1(predicted_log).round(),
         }).to_csv(OUTPUT_DIR / f"{NAME}_holdout.csv", index=False)

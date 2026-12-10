@@ -13,12 +13,13 @@ Which weeks (EVALUATE_ON):
                this to compare changes.
     "holdout"  the final run only (.kiro/steering/holdout.md): the holdout
                weekends, using the saved models fitted on all training movies.
-    The candidates are the movies released that weekend. Weeks with 2 or fewer
-    movies are skipped: both sides book all of them.
+    The candidates are the movies booked that weekend (booking_date: their first
+    weekend, or the weekend an expansion reached 200+ theaters). Weeks with 2 or
+    fewer movies are skipped: both sides book all of them.
 
 How it works:
-    Model      pick 1: the movie with the highest predicted opening weekend
-               (BOX_OFFICE_MODEL).
+    Model      pick 1: the movie with the highest predicted booking weekend
+               gross (BOX_OFFICE_MODEL).
                pick 2: of the other movies, the one with the highest predicted
                critic score (CRITIC_SCORE_MODEL).
     Baseline   the 2 movies with the largest inflation_adjusted_production_budget.
@@ -28,7 +29,7 @@ How it works:
                ASSUMED_BUDGETS_IN_BASELINE to True to count them as real ones.
     Ties       when movies have equal predictions (a decision tree gives every
                movie in a leaf the same value) or equal budgets (assumed
-               budgets often match), the one with more opening_theaters is
+               budgets often match), the one with more booking_theaters is
                picked, for both sides: a booker choosing between two equal
                options would take the wider release. Only if the theater
                counts match too does the dataset's row order decide. If
@@ -36,8 +37,8 @@ How it works:
                counts as the top movie.
 
 Points per week (0 to 2 for each side):
-    +1 if one of the 2 picks is the week's top opening weekend
-       (inflation_adjusted_opening_weekend),
+    +1 if one of the 2 picks is the week's top booking weekend gross
+       (inflation_adjusted_booking_weekend),
     +1 if one of the 2 picks is the week's top critic score (critical_score).
        Only in weeks where no movie is still in release (still_in_release):
        until then a movie's critic scores may change, so the top one isn't
@@ -54,7 +55,7 @@ Reported:
     Mean gap      model minus baseline points per week, with a bootstrap 95%
                   interval over weeks. If it includes 0, these weeks can't tell
                   the two apart.
-    One pick      opening weekend only, one movie each: the model's box office
+    One pick      booking weekend only, one movie each: the model's box office
                   pick vs the single biggest budget. In the points table the
                   baseline gets two shots at the top opener (both its picks
                   are big movies), the model mostly one.
@@ -79,8 +80,8 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from features import (HOLDOUT_START, TARGETS, add_derived, dataset_path, heading, holdout_split,  # noqa: E402
-                      load_dataset)
+from features import (HOLDOUT_START, TARGETS, WEEK, add_derived, dataset_path, heading,  # noqa: E402
+                      holdout_split, load_dataset)
 from training import OUTPUT_DIR, log_result  # noqa: E402
 
 # --- Settings: edit these before a run ---------------------------------------
@@ -89,7 +90,7 @@ DATASET_PATH = dataset_path(IS_SAMPLE_RUN)
 EVALUATE_ON = "cv"  # "cv" while building; "holdout" only for the final run
 BOX_OFFICE_MODEL = "hgb"  # MODEL used in box_office_model.py
 CRITIC_SCORE_MODEL = "hgb"  # MODEL used in critic_score_model.py
-RUN_NOTE = "step 2 + no subgenre"  # what changed in this run, for modeling/results/weekly_picks.csv
+RUN_NOTE = "step 3: booking weekend target, booking_date weeks"  # what changed in this run, for modeling/results/weekly_picks.csv
 ASSUMED_BUDGETS_IN_BASELINE = False  # True: median-filled budgets count as real ones; False: they rank last
 BOOTSTRAP_SAMPLES = 10_000
 RANDOM_STATE = 42
@@ -97,9 +98,9 @@ RANDOM_STATE = 42
 
 PICKS = 2  # one per model; the baseline gets the same number
 BUDGET = "inflation_adjusted_production_budget"
-THEATERS = "opening_theaters"
-GOALS = {"box_office": TARGETS["opening_weekend"], "critic_score": TARGETS["critic_score"]}
-GOAL_LABELS = {"box_office": "top opening weekend", "critic_score": "top critic score"}
+THEATERS = "booking_theaters"
+GOALS = {"box_office": TARGETS["booking_weekend"], "critic_score": TARGETS["critic_score"]}
+GOAL_LABELS = {"box_office": "top booking weekend", "critic_score": "top critic score"}
 MODEL_NAMES = {"box_office": f"box_office_{BOX_OFFICE_MODEL}", "critic_score": f"critic_score_{CRITIC_SCORE_MODEL}"}
 SCRIPTS = {"box_office": "box_office_model.py", "critic_score": "critic_score_model.py"}
 SIDES = ["model", "baseline"]
@@ -171,7 +172,7 @@ def evaluate_weeks(movies: pd.DataFrame) -> pd.DataFrame:
     """One row per week with more than PICKS movies."""
     rows = []
     settled = settled_weeks(movies)
-    for date, week in movies.groupby("chart_date", sort=True):
+    for date, week in movies.groupby(WEEK, sort=True):
         if len(week) <= PICKS:
             continue
         (box_office_pick,), box_office_how = pick(week, "predicted_box_office", 1)
@@ -181,7 +182,7 @@ def evaluate_weeks(movies: pd.DataFrame) -> pd.DataFrame:
         picks = {"model": [box_office_pick, critic_pick], "baseline": baseline_picks}
         names = week["movie_name"]
         row = {
-            "chart_date": date.date(),
+            WEEK: date.date(),
             "movies": len(week),
             "model_box_office_pick": names[box_office_pick],
             "model_critic_score_pick": names[critic_pick],
@@ -216,8 +217,8 @@ def evaluate_weeks(movies: pd.DataFrame) -> pd.DataFrame:
 
 
 def settled_weeks(movies: pd.DataFrame) -> set:
-    """chart_dates where no movie is still in release: the critic score goal counts there."""
-    return set(movies.groupby("chart_date")["still_in_release"].any().loc[lambda s: ~s].index)
+    """Weeks where no movie is still in release: the critic score goal counts there."""
+    return set(movies.groupby(WEEK)["still_in_release"].any().loc[lambda s: ~s].index)
 
 
 def report(weeks: pd.DataFrame, rng: np.random.Generator) -> dict:
@@ -228,26 +229,26 @@ def report(weeks: pd.DataFrame, rng: np.random.Generator) -> dict:
     summary = {"weeks": n, "critic_weeks": int(counted.sum()), "random_points": round(random, 1)}
 
     heading("3. Points")
-    print("1 point a week for booking the top opening weekend, 1 for the top critic score (a movie that is "
+    print("1 point a week for booking the top booking weekend gross, 1 for the top critic score (a movie that is "
           "both earns 2).")
     if not counted.all():
         print(f"The critic score point is left out of {int((~counted).sum())} week(s) with a movie still in release "
               f"(its scores may change), so the ceiling is {ceiling}, not {2 * n}.")
-    print(f"\n  {'':10} {'points':>8} {'of':>4} {'top opening':>12} {'top critic':>11} {'skill':>7}")
+    print(f"\n  {'':10} {'points':>8} {'of':>4} {'top gross':>12} {'top critic':>11} {'skill':>7}")
     for side in SIDES:
         points = weeks[f"{side}_points"].sum()
         skill = (points - random) / (ceiling - random)
         summary.update({f"{side}_points": int(points), f"{side}_skill": round(skill, 3),
-                        f"{side}_top_opening": round(weeks[f"{side}_box_office_hit"].mean(), 3),
+                        f"{side}_top_gross": round(weeks[f"{side}_box_office_hit"].mean(), 3),
                         f"{side}_top_critic": round(weeks.loc[counted, f"{side}_critic_score_hit"].mean(), 3)})
         critic = f"{weeks.loc[counted, f'{side}_critic_score_hit'].mean():>11.0%}" if counted.any() else f"{'-':>11}"
         print(f"  {side:10} {points:>8} {ceiling:>4} {weeks[f'{side}_box_office_hit'].mean():>12.0%} "
               f"{critic} {skill:>7.2f}")
     print(f"  {'random':10} {random:>8.1f} {ceiling:>4} {'':>12} {'':>11} {0:>7.2f}")
-    print("top opening / top critic: share of weeks that side booked the week's top movie.")
+    print("top gross / top critic: share of weeks that side booked the week's top movie.")
     print("skill: (points - random) / (ceiling - random); 0 = random, 1 = both top movies every week.")
     both = counted & (weeks["top_box_office"] == weeks["top_critic_score"])
-    print(f"In {int(both.sum())} of {int(counted.sum())} weeks the top opening weekend was also the top critic score.")
+    print(f"In {int(both.sum())} of {int(counted.sum())} weeks the top booking weekend was also the top critic score.")
 
     heading("4. Model vs baseline")
     gaps = (weeks["model_points"] - weeks["baseline_points"]).to_numpy(dtype=float)
@@ -266,12 +267,12 @@ def report(weeks: pd.DataFrame, rng: np.random.Generator) -> dict:
     else:
         print("  -> the interval includes 0: these weeks can't tell the two apart.")
 
-    heading("5. One pick, opening weekend only")
+    heading("5. One pick, booking weekend only")
     print("The baseline's two picks are both big movies, so it gets two shots at the top opener; the model aims")
     print("one pick at it. Here each side books a single movie: the model's box office pick vs the biggest budget.")
     model_hits, budget_hits = weeks["one_pick_model_hit"], weeks["one_pick_budget_hit"]
     summary.update({"one_pick_model": round(model_hits.mean(), 3), "one_pick_budget": round(budget_hits.mean(), 3)})
-    print(f"\n  {'':16} {'top opener booked':>18}")
+    print(f"\n  {'':16} {'top movie booked':>18}")
     print(f"  {'model':16} {model_hits.mean():>18.0%}")
     print(f"  {'biggest budget':16} {budget_hits.mean():>18.0%}")
     print(f"  {'random':16} {weeks['one_pick_random'].mean():>18.0%}")
@@ -303,16 +304,16 @@ def main() -> int:
     heading("1. Setup")
     print(f"Read {DATASET_PATH}")
     if EVALUATE_ON == "cv":
-        print(f"Weeks: the cross-validation folds' scoring weekends (training part, before {cutoff:%Y-%m-%d}), "
+        print(f"Weeks: the cross-validation folds' scoring weekends (booked before {cutoff:%Y-%m-%d}), "
               f"each movie predicted by a model trained on earlier weekends only.")
         source = ", ".join(str(OUTPUT_DIR / f"{name}_cv_predictions.csv") for name in MODEL_NAMES.values())
     else:
         print(f"Weeks: the holdout, from {cutoff:%Y-%m-%d}. This is the final run (.kiro/steering/holdout.md).")
         source = ", ".join(str(OUTPUT_DIR / f"{name}.joblib") for name in MODEL_NAMES.values())
-    print(f"{len(movies):,} movies over {movies['chart_date'].nunique()} weeks, "
-          f"{movies['chart_date'].min():%Y-%m-%d} to {movies['chart_date'].max():%Y-%m-%d}")
+    print(f"{len(movies):,} movies over {movies[WEEK].nunique()} weeks, "
+          f"{movies[WEEK].min():%Y-%m-%d} to {movies[WEEK].max():%Y-%m-%d}")
     print(f"Predictions: {source}")
-    print("Model picks: the top predicted opening weekend, then the top predicted critic score of the rest.")
+    print("Model picks: the top predicted booking weekend gross, then the top predicted critic score of the rest.")
     print(f"Baseline picks: the {PICKS} largest {BUDGET} values; "
           + ("median-filled (assumed) budgets count as real ones."
              if ASSUMED_BUDGETS_IN_BASELINE else "median-filled (assumed) budgets rank below every known budget."))
@@ -322,7 +323,7 @@ def main() -> int:
 
     weeks = evaluate_weeks(movies)
     heading("2. Weeks")
-    sizes = movies.groupby("chart_date").size()
+    sizes = movies.groupby(WEEK).size()
     print(f"{len(weeks)} of {len(sizes)} weeks compared; {int((sizes <= PICKS).sum())} skipped with "
           f"{PICKS} or fewer releases (both sides book them all).")
     if weeks.empty:

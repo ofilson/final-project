@@ -76,7 +76,7 @@ Notes on the steps:
   blanks. Distributors become a list (`distributors`); `data/prep/distributor_aliases.csv` merges renamed ones and
   splits co-releases.
 - **7.** `MODEL` picks `"hgb"` (gradient boosting, gen 2) or `"tree"` (the gen 1 decision tree). The box
-  office model predicts opening weekend. Set `RUN_NOTE` to say what changed; each real-data run adds a
+  office model predicts the booking weekend gross (the first weekend with 200+ theaters, see step 2c). Set `RUN_NOTE` to say what changed; each real-data run adds a
   row to `modeling/results/`, which is committed.
 - **8.** Scores out-of-fold predictions on the training weekends by default (`EVALUATE_ON = "cv"`). Set
   `BOX_OFFICE_MODEL` and `CRITIC_SCORE_MODEL` to the models step 7 ran.

@@ -1,13 +1,13 @@
 """Shared data loading, holdout split and feature preprocessing for the models.
 
-Every model (box office, opening weekend, legs, critic score) uses the same
+Every model (box office, booking weekend, legs, critic score) uses the same
 inputs: the columns a theater could know before a movie is released. The
 modeling scripts import from here so they all see the same features and the
 same holdout.
 
 Steps:
     load_dataset       read final_dataset.csv, parse the JSON list columns and
-                       sort by chart_date (oldest first).
+                       sort by WEEK (booking_date, oldest first).
     holdout_split      every weekend from HOLDOUT_START on (a fixed date, so
                        adding or dropping rows doesn't move it). The sample
                        data has no movies before that date, so sample runs
@@ -18,6 +18,13 @@ Steps:
     weekend_folds      time-ordered cross-validation folds that split on
                        weekend boundaries, like the holdout, so every movie of
                        a week is scored by the same fold's model.
+
+Weeks: a movie belongs to its booking_date (WEEK), the weekend a theater would
+book it: its first weekend, or the first weekend with 200+ theaters when it
+opened small and expanded (data/prep/make_wide_weekends.py). The holdout, the
+CV folds, release_year and release_month and evaluate.py's weekly picks all
+use it. chart_date, the weekend the movie first appeared on a chart, stays the
+movie's key (with movie_key) and isn't an input.
     add_derived        stateless columns built from one movie's own values
                        (release year and month, franchise flag, counts, ...).
     make_preprocessor  the encoders that learn from the training data
@@ -42,13 +49,18 @@ Reports (printed by the modeling scripts, so each run shows what was done):
     Encoders fitted during cross-validation print nothing.
 
 Columns not used as inputs (see FEATURE_COLUMNS for the ones that are):
-    Targets      inflation_adjusted_domestic_box_office,
-                 inflation_adjusted_opening_weekend, legs, critical_score.
+    Targets      inflation_adjusted_booking_weekend (the gross on booking_date),
+                 inflation_adjusted_domestic_box_office, legs, critical_score.
+                 inflation_adjusted_opening_weekend (the first weekend's gross)
+                 is kept in the file but isn't a target any more.
     Leakage      imdb_rating, metascore, rotten_tomatoes and
                  critical_score_count: only known after release (and the
                  count follows how big the movie was).
-    Theaters     opening_theaters: announced only days before release, later
-                 than a theater books. evaluate.py uses it as a tie-breaker.
+    Theaters     opening_theaters, booking_theaters: announced only days before
+                 release, later than a theater books. evaluate.py uses
+                 booking_theaters as a tie-breaker.
+    Booking      booking_rule (whether the movie reached 200 theaters at all)
+                 and pending: only known after the booking weekend.
     Identifiers  movie_key, movie_name, tmdb_original_title, imdb_id, tmdb_id.
     Provenance   the *_source columns: where a value came from, not the movie.
                  budget_missing already covers budget_source = "median".
@@ -81,6 +93,7 @@ HOLDOUT_START = "2024-01-01"
 SAMPLE_HOLDOUT_SHARE = 0.10  # sample runs only: the sample's movies all come after HOLDOUT_START
 MIN_CATEGORY_COUNT = 10  # training movies a category needs for its own column or code; rarer ones share one
 MIN_LIST_ITEM_COUNT = 20  # training movies a list item (genre, studio, ...) needs for its own column
+MIN_DISTRIBUTOR_COUNT = 5  # training movies a distributor needs for its own column; rarer ones share "Other"
 # List column -> most items it gets columns for (the most common ones); None = no limit.
 LIST_COLUMNS = {
     "genres": None,
@@ -88,12 +101,18 @@ LIST_COLUMNS = {
     "geographical_setting": 15,
     "time_period_setting": 15,
     "companies": 30,
+    "distributors": None,
 }
+# MultiHotEncoder settings of a list column that differ from the defaults. With other=True,
+# the items that don't get a column (rare, over the limit or first seen in new data) share one Other column.
+LIST_OPTIONS = {"distributors": {"min_count": MIN_DISTRIBUTOR_COUNT, "other": True}}
 # -------------------------------------------------------------------------------
+
+WEEK = "booking_date"  # the weekend a movie is booked and judged (see the module docstring)
 
 TARGETS = {
     "box_office": "inflation_adjusted_domestic_box_office",
-    "opening_weekend": "inflation_adjusted_opening_weekend",
+    "booking_weekend": "inflation_adjusted_booking_weekend",
     "legs": "legs",
     "critic_score": "critical_score",
 }
@@ -106,7 +125,8 @@ NUMERIC_COLUMNS = [
     "num_languages",
 ]
 CATEGORY_FLAGS = ["is_re_release", "is_performance", "is_event", "is_anime"]  # data/prep/categories.py
-BINARY_COLUMNS = ["budget_missing", "is_franchise", "is_us", "is_uk", "has_non_english", *CATEGORY_FLAGS]
+BINARY_COLUMNS = ["budget_missing", "is_franchise", "is_us", "is_uk", "has_non_english", "opened_limited",
+                  *CATEGORY_FLAGS]
 CATEGORICAL_COLUMNS = [
     "rating",
     "genre",
@@ -120,8 +140,8 @@ FEATURE_COLUMNS = NUMERIC_COLUMNS + BINARY_COLUMNS + CATEGORICAL_COLUMNS + list(
 JSON_LIST_COLUMNS = ["franchise", "countries", "languages", *LIST_COLUMNS]
 # Columns add_derived makes or changes -> what they are built from (for describe_features).
 DERIVED_COLUMNS = {
-    "release_year": "year of chart_date",
-    "release_month": "month of chart_date (1-12)",
+    "release_year": f"year of {WEEK}",
+    "release_month": f"month of {WEEK} (1-12)",
     "num_countries": "number of countries",
     "num_languages": "number of languages",
     "budget_missing": "True/False -> 1/0",
@@ -129,6 +149,7 @@ DERIVED_COLUMNS = {
     "is_us": "1 if countries has United States",
     "is_uk": "1 if countries has United Kingdom",
     "has_non_english": "1 if languages has any code but en",
+    "opened_limited": "True/False -> 1/0 (opened before booking)",
     **{flag: "True/False -> 1/0 (categories.py)" for flag in CATEGORY_FLAGS},
 }
 UNKNOWN = "Unknown"  # make_final_dataset.py's fill for a missing category
@@ -158,10 +179,10 @@ def json_items(cell) -> list:
 
 
 def load_dataset(path: Path, report: bool = False) -> pd.DataFrame:
-    """final_dataset.csv with list columns as Python lists, sorted by chart_date."""
+    """final_dataset.csv with list columns as Python lists, sorted by WEEK (then chart_date)."""
     df = pd.read_csv(path, encoding="utf-8-sig")
-    missing = [c for c in ["chart_date", *TARGETS.values(), *JSON_LIST_COLUMNS, *CATEGORY_FLAGS]
-               if c not in df.columns]
+    missing = [c for c in ["chart_date", WEEK, "booking_theaters", "opened_limited", *TARGETS.values(),
+                           *JSON_LIST_COLUMNS, *CATEGORY_FLAGS] if c not in df.columns]
     if missing:
         raise SystemExit(f"{path.name} has no {', '.join(missing)} column(s). Rerun data/prep/make_final_dataset.py.")
     unreadable = {}
@@ -169,18 +190,25 @@ def load_dataset(path: Path, report: bool = False) -> pd.DataFrame:
         unreadable[name] = int((df[name].notna() & df[name].map(lambda cell: not str(cell).startswith("["))).sum())
         df[name] = df[name].map(json_items)
     df["chart_date"] = pd.to_datetime(df["chart_date"])
-    # Movies still in release: opening weekend final, critic scores may still change.
+    df[WEEK] = pd.to_datetime(df[WEEK], errors="coerce")
+    if df[WEEK].isna().any():
+        raise SystemExit(f"{int(df[WEEK].isna().sum())} movie(s) in {path.name} have no {WEEK}. "
+                         "Rerun data/prep/initial_cleaning.py and make_final_dataset.py.")
+    # Movies still in release: booking weekend final, critic scores may still change.
     # Older final_dataset.csv files dropped them and have no column.
     in_release = df["still_in_release"] if "still_in_release" in df.columns else pd.Series(False, index=df.index)
     df["still_in_release"] = in_release.astype(str).str.lower().eq("true")
-    df = df.sort_values("chart_date", kind="stable").reset_index(drop=True)
+    df = df.sort_values([WEEK, "chart_date"], kind="stable").reset_index(drop=True)
 
     if report:
         heading("1. Load")
         print(f"Read {path}")
-        print(f"{len(df):,} movies, {len(df.columns)} columns, released {df['chart_date'].min():%Y-%m-%d} "
-              f"to {df['chart_date'].max():%Y-%m-%d}")
-        per_year = df["chart_date"].dt.year.value_counts().sort_index()
+        print(f"{len(df):,} movies, {len(df.columns)} columns, booked {df[WEEK].min():%Y-%m-%d} "
+              f"to {df[WEEK].max():%Y-%m-%d} ({WEEK})")
+        later = int((df[WEEK] != df["chart_date"]).sum())
+        print(f"{later:,} movies ({later / len(df):.1%}) are booked after their first chart weekend "
+              f"(opened small, expanded later).")
+        per_year = df[WEEK].dt.year.value_counts().sort_index()
         print("Movies per year:")
         items = [f"{year}: {count:>4}" for year, count in per_year.items()]
         for start in range(0, len(items), 7):
@@ -196,24 +224,24 @@ def load_dataset(path: Path, report: bool = False) -> pd.DataFrame:
 
 def holdout_split(df: pd.DataFrame, is_sample: bool = False,
                   report: bool = False) -> tuple[pd.DataFrame, pd.DataFrame, pd.Timestamp]:
-    """(training movies, holdout movies, first holdout chart_date). The holdout is
-    every weekend from HOLDOUT_START on. For the sample data (is_sample) it is
-    every weekend from the one where the most recent SAMPLE_HOLDOUT_SHARE of
-    movies starts. df must be sorted by chart_date.
+    """(training movies, holdout movies, first holdout weekend). The holdout is
+    every movie booked (WEEK) from HOLDOUT_START on. For the sample data
+    (is_sample) it is every weekend from the one where the most recent
+    SAMPLE_HOLDOUT_SHARE of movies starts. df must be sorted by WEEK.
 
     Keep HOLDOUT_START fixed between runs, and don't use holdout scores to
     choose features or settings: compare changes on cross-validation
     (weekend_folds) and score the holdout once at the end."""
     if is_sample:
-        cutoff = df["chart_date"].iloc[int(len(df) * (1 - SAMPLE_HOLDOUT_SHARE))]
+        cutoff = df[WEEK].iloc[int(len(df) * (1 - SAMPLE_HOLDOUT_SHARE))]
         rule = f"the most recent {SAMPLE_HOLDOUT_SHARE:.0%} of the sample's movies, rounded to a whole weekend"
     else:
         cutoff = pd.Timestamp(HOLDOUT_START)
         rule = "HOLDOUT_START"
-    is_holdout = df["chart_date"] >= cutoff
+    is_holdout = df[WEEK] >= cutoff
     if is_holdout.all() or not is_holdout.any():
         raise SystemExit(f"Holdout start {cutoff:%Y-%m-%d} leaves the training or the holdout part empty "
-                         f"(movies run {df['chart_date'].min():%Y-%m-%d} to {df['chart_date'].max():%Y-%m-%d}). "
+                         f"(movies run {df[WEEK].min():%Y-%m-%d} to {df[WEEK].max():%Y-%m-%d}). "
                          "Is IS_SAMPLE_RUN set right?")
     # Training only uses movies out of release (their critic scores have settled).
     # With HOLDOUT_START set right this removes nothing; sample runs can lose a few.
@@ -223,13 +251,16 @@ def holdout_split(df: pd.DataFrame, is_sample: bool = False,
 
     if report:
         heading("2. Holdout split")
-        print(f"Holdout = every weekend from {cutoff:%Y-%m-%d} on ({rule}). It is only scored once, "
+        print(f"Holdout = every movie booked from {cutoff:%Y-%m-%d} on ({rule}). It is only scored once, "
               f"after tuning.")
         print(f"{'':12} {'movies':>7} {'share':>7}  {'first weekend':13}  {'last weekend':12}")
         for label, part in (("training", train), ("holdout", holdout)):
-            print(f"{label:12} {len(part):>7,} {len(part) / len(df):>7.1%}  {part['chart_date'].min():%Y-%m-%d}"
-                  f"     {part['chart_date'].max():%Y-%m-%d}")
-        print(f"Still in release (opening weekend final, critic scores may change): "
+            print(f"{label:12} {len(part):>7,} {len(part) / len(df):>7.1%}  {part[WEEK].min():%Y-%m-%d}"
+                  f"     {part[WEEK].max():%Y-%m-%d}")
+        crossing = int((is_holdout & (df["chart_date"] < cutoff)).sum())
+        print(f"{crossing:,} holdout movie(s) first appeared on a chart before {cutoff:%Y-%m-%d} and were booked "
+              f"after it.")
+        print(f"Still in release (booking weekend final, critic scores may change): "
               f"{int(holdout['still_in_release'].sum()):,} holdout movies"
               + (f"; {in_release_train:,} before the holdout start left out of training" if in_release_train else ""))
         # Training only: the holdout's outcomes stay unseen until the final run (.kiro/steering/holdout.md).
@@ -241,9 +272,9 @@ def holdout_split(df: pd.DataFrame, is_sample: bool = False,
 
 def weekend_folds(dates: pd.Series, n_splits: int) -> list[tuple[np.ndarray, np.ndarray]]:
     """Time-ordered cross-validation folds as (fit rows, score rows), split on
-    weekends: TimeSeriesSplit over the distinct chart_dates, so each fold trains
-    on earlier weekends and is scored on the next block of whole weekends.
-    dates must be sorted (row positions are returned)."""
+    weekends: TimeSeriesSplit over the distinct weeks (pass the WEEK column), so
+    each fold trains on earlier weekends and is scored on the next block of
+    whole weekends. dates must be sorted (row positions are returned)."""
     values = dates.to_numpy()
     weeks = np.unique(values)
     if len(weeks) <= n_splits:
@@ -268,8 +299,8 @@ def add_derived(df: pd.DataFrame) -> pd.DataFrame:
     """Model inputs (FEATURE_COLUMNS) built from final_dataset.csv's columns.
     Each row only uses its own values, so this is safe before splitting."""
     out = df.copy()
-    out["release_year"] = out["chart_date"].dt.year
-    out["release_month"] = out["chart_date"].dt.month
+    out["release_year"] = out[WEEK].dt.year
+    out["release_month"] = out[WEEK].dt.month
     out["budget_missing"] = out["budget_missing"].astype(str).str.lower().eq("true").astype(int)
     out["is_franchise"] = out["franchise"].map(bool).astype(int)
     out["num_countries"] = out["countries"].map(len)
@@ -277,7 +308,7 @@ def add_derived(df: pd.DataFrame) -> pd.DataFrame:
     out["is_uk"] = out["countries"].map(lambda c: "United Kingdom" in c).astype(int)
     out["num_languages"] = out["languages"].map(len)
     out["has_non_english"] = out["languages"].map(lambda langs: any(lang != "en" for lang in langs)).astype(int)
-    for flag in CATEGORY_FLAGS:
+    for flag in ["opened_limited", *CATEGORY_FLAGS]:
         out[flag] = out[flag].astype(str).str.lower().eq("true").astype(int)
     return out[FEATURE_COLUMNS]
 
@@ -317,17 +348,27 @@ def describe_features(train_X: pd.DataFrame, holdout_X: pd.DataFrame) -> None:
         train_share, holdout_share = train_X[name].map(bool).mean(), holdout_X[name].map(bool).mean()
         flag = "  <- check" if abs(holdout_share - train_share) >= 0.10 else ""
         print(f"  {name:24} training {train_share:6.1%}   holdout {holdout_share:6.1%}{flag}")
+    if "distributors" in LIST_COLUMNS:
+        train_unknown = train_X["distributors"].map(lambda names: UNKNOWN in names).mean()
+        holdout_unknown = holdout_X["distributors"].map(lambda names: UNKNOWN in names).mean()
+        flag = "  <- check" if abs(holdout_unknown - train_unknown) >= 0.05 else ""
+        print(f"  {'distributors = ' + UNKNOWN:24} training {train_unknown:6.1%}   holdout {holdout_unknown:6.1%}{flag}")
     print("'<- check' marks a gap of 5+ points (Unknown) or 10+ points (lists) between training and holdout.")
 
 
 class MultiHotEncoder(BaseEstimator, TransformerMixin):
     """A column of lists -> one 0/1 column per item seen in at least
     min_count training rows (at most max_items of them, the most common).
-    min_count None means MIN_LIST_ITEM_COUNT, read when fitting."""
+    min_count None means MIN_LIST_ITEM_COUNT, read when fitting.
 
-    def __init__(self, min_count: int | None = None, max_items: int | None = None):
+    With other=True there is one more column, <column>=Other: 1 when the movie
+    has any item that has no column of its own (a rare one, one over max_items,
+    or one first seen in new data). Without it those items are left out."""
+
+    def __init__(self, min_count: int | None = None, max_items: int | None = None, other: bool = False):
         self.min_count = min_count
         self.max_items = max_items
+        self.other = other
 
     @staticmethod
     def _lists(X) -> pd.Series:
@@ -342,15 +383,20 @@ class MultiHotEncoder(BaseEstimator, TransformerMixin):
         self.min_count_ = MIN_LIST_ITEM_COUNT if self.min_count is None else self.min_count
         counts = counts[counts >= self.min_count_]
         self.items_ = list(counts.index[: self.max_items] if self.max_items else counts.index)
+        self.n_other_ = self.n_seen_ - len(self.items_)  # seen in training, no column of their own
+        self.has_other_ = bool(self.other and self.n_other_ > 0)
         return self
 
     def transform(self, X):
         lists = self._lists(X).map(set)
-        return np.array([[int(item in row) for item in self.items_] for row in lists], dtype=float).reshape(
-            len(lists), len(self.items_))
+        named = set(self.items_)
+        rows = [[int(item in row) for item in self.items_] + ([int(bool(row - named))] if self.has_other_ else [])
+                for row in lists]
+        return np.array(rows, dtype=float).reshape(len(lists), len(self.items_) + int(self.has_other_))
 
     def get_feature_names_out(self, input_features=None):
-        return np.array([f"{self.feature_name_in_}={item}" for item in self.items_], dtype=object)
+        names = [f"{self.feature_name_in_}={item}" for item in self.items_]
+        return np.array(names + ([f"{self.feature_name_in_}=Other"] if self.has_other_ else []), dtype=object)
 
 
 class KnownOneHotEncoder(BaseEstimator, TransformerMixin):
@@ -444,7 +490,8 @@ def make_preprocessor(native_categories: bool = False, exclude=()) -> ColumnTran
     all zeros; or with native_categories, one integer-code column each
     (positions native_category_positions), Unknown missing. With
     native_categories, median-filled budgets are also blank (missing).
-    Lists: multi-hot, items below MIN_LIST_ITEM_COUNT are left out."""
+    Lists: multi-hot, items below MIN_LIST_ITEM_COUNT are left out (distributors:
+    below MIN_DISTRIBUTOR_COUNT, and they share an Other column)."""
     numeric = kept(NUMERIC_COLUMNS + BINARY_COLUMNS, exclude)
     categorical = kept(CATEGORICAL_COLUMNS, exclude)
     transformers = []
@@ -458,7 +505,7 @@ def make_preprocessor(native_categories: bool = False, exclude=()) -> ColumnTran
         transformers.append(("categories", native_category_encoder(), categorical))
     elif categorical:
         transformers += [(name, KnownOneHotEncoder(), [name]) for name in categorical]
-    transformers += [(name, MultiHotEncoder(max_items=limit), [name])
+    transformers += [(name, MultiHotEncoder(max_items=limit, **LIST_OPTIONS.get(name, {})), [name])
                      for name, limit in LIST_COLUMNS.items() if name in kept(list(LIST_COLUMNS), exclude)]
     return ColumnTransformer(transformers, verbose_feature_names_out=False)
 
@@ -490,14 +537,17 @@ def describe_preprocessor(preprocessor: ColumnTransformer) -> None:
         describe_one_hot(preprocessor)
 
     print(f"\nMulti-hot (an item needs {MIN_LIST_ITEM_COUNT}+ training movies, and only the most common are kept "
-          f"up to the limit in LIST_COLUMNS; the rest are left out):")
+          f"up to the limit in LIST_COLUMNS; the rest are left out. Distributors need {MIN_DISTRIBUTOR_COUNT}+; "
+          f"the rest share an Other column):")
     for name, limit in LIST_COLUMNS.items():
         if name not in preprocessor.named_transformers_:
             continue
         encoder = preprocessor.named_transformers_[name]
         cap = "no limit" if limit is None else f"limit {limit}"
         items = short_list(encoder.items_) if encoder.items_ else "(none common enough)"
-        print(f"  {name:24} {len(encoder.items_):>3} columns of {encoder.n_seen_:,} items seen ({cap}): {items}")
+        other = f" + Other ({encoder.n_other_:,} items)" if encoder.has_other_ else ""
+        print(f"  {name:24} {len(encoder.items_) + int(encoder.has_other_):>3} columns of {encoder.n_seen_:,} "
+              f"items seen ({cap}): {items}{other}")
     print(f"\nTotal: {len(preprocessor.get_feature_names_out())} columns go into the model")
 
 
