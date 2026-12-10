@@ -70,8 +70,8 @@ What changes (columns not listed are kept as they are, in the same order):
                  here with that year's factor, which is read off
                  MOVIE_DATA_PATH's nominal budgets).
                  inflation_adjusted_production_budget, when missing, is the
-                 median budget of movies from the same year and genre (see
-                 "Medians" below). budget_missing (after it) is True on those
+                 median budget of movies from the same year, genre and kind
+                 (English, non-English or anime; see "Medians" below). budget_missing (after it) is True on those
                  rows, so the model can still tell the budget was unknown,
                  which mostly means small and international films.
                  budget_source is "median" there.
@@ -127,10 +127,18 @@ What changes (columns not listed are kept as they are, in the same order):
                  ...). An empty list already means "none".
 
 Medians:
-    Taken over the movies that have a value and are out of release. A group (year + genre, or genre)
-    is used only when it has at least MIN_GROUP_SIZE such movies; otherwise the
-    next, wider one is: year + genre, then genre, then all movies. Year comes
-    from chart_date; genre is the filled genre above.
+    Taken over the movies that have a value and are out of release. A group is
+    used only when it has at least MIN_GROUP_SIZE such movies; otherwise the
+    next, wider one is. Year comes from chart_date; genre is the filled genre
+    above.
+        budget    year + genre + kind, then genre + kind, then kind, then all
+                  movies. kind is "anime" (is_anime), else "English" or
+                  "non-English" by original language (budget_kind), so a
+                  foreign or anime film isn't given a Hollywood-sized median.
+        runtime   genre, then all movies.
+    Only the gen 1 tree and the baseline see the filled budgets: gradient
+    boosting (hgb) sees them as blank (budget_missing), and evaluate.py's
+    baseline ranks them below every known budget by default.
 
 Usage (from the repo root), after adjusting the settings below:
     python data/prep/make_final_dataset.py
@@ -421,6 +429,20 @@ def budget_overrides(df: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
     return named, value
 
 
+BUDGET_KINDS = ["English", "non-English", "anime"]
+
+
+def budget_kind(df: pd.DataFrame, flags: pd.DataFrame) -> pd.Series:
+    """The budget median group a movie belongs to besides year and genre: "anime"
+    (is_anime), else "English" or "non-English" by original language (as filled in
+    fill: tmdb_original_language, else the first of languages, else DEFAULT_LANGUAGE).
+    A foreign or anime film's budget is usually far below a Hollywood film's of the same genre."""
+    first_language = df["languages"].map(lambda cell: next(iter(json_items(cell)), None))
+    language = df["tmdb_original_language"].fillna(first_language).fillna(DEFAULT_LANGUAGE)
+    kind = language.eq("en").map({True: "English", False: "non-English"})
+    return kind.mask(flags["is_anime"].astype(bool), "anime")
+
+
 def in_release(df: pd.DataFrame) -> pd.Series:
     """True for movies still in release (blank counts as False, as before)."""
     return df["still_in_release"].fillna("").str.strip().str.lower() == "true"
@@ -449,9 +471,12 @@ def fill(df: pd.DataFrame, flags: pd.DataFrame) -> tuple[pd.DataFrame, dict[str,
         budget = budget.mask(rows)
     budget = budget.fillna(override_value.where(overridden))
     budget_missing = budget.isna()
-    budget = budget.fillna(group_median(budget, [[year, genre], [genre]], settled)).round().astype("Int64")
+    kind = budget_kind(df, flags)
+    budget = budget.fillna(group_median(budget, [[year, genre, kind], [genre, kind], [kind]], settled))
+    budget = budget.round().astype("Int64")
     budget_source = df["budget_source"].mask(overridden & ~budget_missing, "override").mask(budget_missing, "median")
-    filled["budget (median)"] = int(budget_missing.sum())
+    for name in BUDGET_KINDS:
+        filled[f"budget (median), {name}"] = int((budget_missing & (kind == name)).sum())
 
     runtime = pd.to_numeric(df["running_time"], errors="coerce")
     runtime_missing = runtime.isna()
@@ -531,6 +556,11 @@ def print_summary(raw: pd.DataFrame, result: pd.DataFrame, dropped: dict[str, in
 
     print("\ncritical_score_count (how many of imdb_rating, metascore, rotten_tomatoes):",
           {int(k): int(v) for k, v in result["critical_score_count"].value_counts().sort_index().items()})
+    missing = result[result["budget_missing"]]
+    kind = missing["tmdb_original_language"].eq("en").map({True: "English", False: "non-English"}).mask(
+        missing["is_anime"].astype(bool), "anime")
+    medians = missing["inflation_adjusted_production_budget"].astype(float).groupby(kind).median()
+    print("Median-filled budgets, median by kind:", {k: f"${v / 1e6:,.1f}M" for k, v in medians.items()})
     print("genre_source:", result["genre_source"].value_counts().to_dict())
     names = result["distributors"].map(json.loads)
     several = names[names.map(len) > 1].map(" + ".join).value_counts()
