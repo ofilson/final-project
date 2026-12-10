@@ -1,5 +1,6 @@
-run_at,evaluated_on,box_office_model,critic_score_model,note,holdout_start,assumed_budgets_in_baseline,weeks,critic_weeks,random_points,model_points,model_skill,model_top_opening,model_top_critic,baseline_points,baseline_skill,baseline_top_opening,baseline_top_critic,wins,ties,losses,mean_gap,gap_low,gap_high,one_pick_model,one_pick_budget
-2026-12-08 23:15,cv,tree,tree,step 1 baseline: gen 1 tree,2024-01-01,False,890,890,760.9,1117,0.349,0.713,0.542,1006,0.24,0.844,0.287,266,473,151,0.125,0.073,0.174,0.665,0.631
-2026-12-08 23:17,cv,hgb,hgb,step 1 baseline: gradient boosting,2024-01-01,False,890,890,760.9,1156,0.388,0.712,0.587,1006,0.24,0.844,0.287,291,454,145,0.169,0.116,0.221,0.67,0.631
-2026-12-09 00:34,cv,hgb,hgb,step 2: data fixes + category flags,2024-01-01,False,889,889,761.8,1188,0.419,0.733,0.603,1005,0.239,0.844,0.287,302,454,133,0.206,0.153,0.259,0.682,0.632
-2026-12-09 00:37,cv,hgb,hgb,step 2 + no subgenre,2024-01-01,False,889,889,761.8,1182,0.414,0.72,0.61,1005,0.239,0.844,0.287,298,462,129,0.199,0.146,0.251,0.681,0.632
+run_at,evaluated_on,box_office_model,critic_score_model,note,holdout_start,assumed_budgets_in_baseline,weeks,critic_weeks,random_points,model_points,model_skill,model_top_opening,model_top_critic,baseline_points,baseline_skill,baseline_top_opening,baseline_top_critic,wins,ties,losses,mean_gap,gap_low,gap_high,one_pick_model,one_pick_budget,model_top_gross,baseline_top_gross
+2026-12-08 23:15,cv,tree,tree,step 1 baseline: gen 1 tree,2024-01-01,False,890,890,760.9,1117,0.349,0.713,0.542,1006,0.24,0.844,0.287,266,473,151,0.125,0.073,0.174,0.665,0.631,,
+2026-12-08 23:17,cv,hgb,hgb,step 1 baseline: gradient boosting,2024-01-01,False,890,890,760.9,1156,0.388,0.712,0.587,1006,0.24,0.844,0.287,291,454,145,0.169,0.116,0.221,0.67,0.631,,
+2026-12-09 00:34,cv,hgb,hgb,step 2: data fixes + category flags,2024-01-01,False,889,889,761.8,1188,0.419,0.733,0.603,1005,0.239,0.844,0.287,302,454,133,0.206,0.153,0.259,0.682,0.632,,
+2026-12-09 00:37,cv,hgb,hgb,step 2 + no subgenre,2024-01-01,False,889,889,761.8,1182,0.414,0.72,0.61,1005,0.239,0.844,0.287,298,462,129,0.199,0.146,0.251,0.681,0.632,,
+2026-12-10 03:49,cv,hgb,hgb,"step 3: booking weekend target, booking_date weeks",2024-01-01,False,878,878,746.6,1208,0.457,,0.651,978,0.229,,0.285,328,433,117,0.262,0.21,0.315,0.688,0.625,0.724,0.829
