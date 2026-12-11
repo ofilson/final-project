@@ -248,8 +248,40 @@ the scores stay unweighted, and the registry logs them (`sample_weights`).
 - **Critic score target:** the holdout median is higher than training (56.7 vs 49.2). Check drift by year and source, and the fan-driven releases (concerts, anime) with only IMDb scores. Options: rank scores within release year, require Metascore or Rotten Tomatoes, weight by `critical_score_count`, adjust IMDb by film age. Leave re-releases out of the target.
 
 ## Holdout
-- **Score the holdout once, at the end of mk2.** Choose everything on cross-validation; see `.kiro/steering/holdout.md`.
+- **Score the holdout once, at the end of mk2 (done, `mk2 final: holdout`).** 704 movies, 2024-01-05 to 2026-11-06.
+
+  | | CV (latest fold) | Holdout |
+  |---|---|---|
+  | Box office RMSE (log) | 1.1996 (1.2017) | 1.001 |
+  | Box office R2 (log) | 0.744 | 0.695 |
+  | Box office median error factor | 1.93x | 1.81x |
+  | Critic RMSE | 21.81 (22.67) | 26.57 (640 settled movies) |
+  | Critic R2 | 0.408 | 0.231 |
+  | Critic mean error | | +5.05 (predicts too high) |
+
+  Weekly picks (134 weeks): model 182 of 257 points vs baseline 156 (skill 0.48 vs 0.30), won 37, tied 84, lost
+  13, gap +0.19 per week [+0.07, +0.31] (CV: +0.26). Top critic score booked 66% of weeks vs 37%; top grosser 75%
+  vs the baseline's 83% (two big-budget shots), but with one pick each the model's 69% beats the biggest budget's
+  59%. Without expansions: the same gap (+0.19 [+0.06, +0.31]).
+  - Box office held up: lower RMSE than CV with a slightly lower R2, so the holdout's grosses are less spread out
+    (fewer micro-releases) and the model explains about the same share.
+  - Critic score's level is off (RMSE +5, mean error +5), but its within-week ranking still won the critic point
+    far more often than the baseline. Likely causes, to check in mk3 (holdout outcomes may be read now): more
+    unreviewed movies (score 0) the model doesn't predict as 0, and the score drift by year noted under Training
+    data. Compare the error on reviewed and unreviewed holdout movies.
+  - No mk1 holdout score is on record (mk1's registry rows are CV on the opening weekend target, not comparable).
+
 - **Fresh test set:** movies released after November 2026, scraped later.
+
+## mk3
+- **Minimal models.** The weekly picks never left the noise band in the simplification step (1,196-1,245 points),
+  and many kept columns were kept on differences of about 0.003, a thirtieth of the fold spread. On CV only: a box
+  office model on its top ~10 inputs (distributor track record, budget, `budget_missing`, `opened_limited`,
+  `comp_budget_vs_top`, ...) and a critic model on its top ~12, against the mk2 models. Switch if RMSE stays
+  within the keep/drop limits and the weekly points inside the gap interval. Fewer inputs also means fewer places
+  for hindsight like `subgenre`'s to hide. Also test `release_year` alone (its importance is 0 by construction) and
+  critic's `social_setting`, never tested on its own.
+- **Critic score level:** see the holdout notes above (overpredicts by 5 points).
 
 ## More targets (later)
 - **Total box office** and **legs** models, new releases only. They show what opening weekend misses: films that open modestly and hold for weeks.
