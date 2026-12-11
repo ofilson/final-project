@@ -47,7 +47,7 @@ RUN_NOTE = "simplify: reference (box office half-life 8y)"  # what changed in th
 IS_SAMPLE_RUN = False  # True: the sample data, nothing is added to modeling/results/
 BOX_OFFICE_MODEL = "hgb"  # "tree" (gen 1) or "hgb" (gen 2)
 CRITIC_SCORE_MODEL = "hgb"
-EXCLUDE_COLUMNS = ["distributors", "companies"]  # input columns (features.FEATURE_COLUMNS) left out of both models, e.g. ["release_year"]
+EXCLUDE_COLUMNS = ["distributors", "companies", "is_special_release"]  # input columns (features.FEATURE_COLUMNS) left out of both models, e.g. ["release_year"]
 BOX_OFFICE_EXCLUDE = []  # left out of the box office model only (on top of EXCLUDE_COLUMNS)
 CRITIC_SCORE_EXCLUDE = []  # left out of the critic score model only
 # None: the script's PARAM_GRIDS for the model. Or a grid of its own, e.g.
@@ -64,7 +64,7 @@ BOX_OFFICE_WEIGHTS = {"half_life_years": 8, "covid_weight": 1.0}  # chosen in "t
 CRITIC_SCORE_WEIGHTS = {"half_life_years": None, "covid_weight": 1.0}  # every half-life raised CV RMSE
 CV_SPLITS = 5  # time-ordered folds, the same for both models
 ASSUMED_BUDGETS_IN_BASELINE = False  # evaluate.py: True counts median-filled budgets as real ones
-WATCH_COLUMNS = [f"{p}_{s}" for p in ["lead", "cast", "director", "writer", "producer", "composer", "cinematographer", "editor", "company"] for s in ["log_gross", "critic_score"]]  # inputs to always report (importance, encoding), e.g. the ones this run adds
+WATCH_COLUMNS = ["is_special_release", "comp_budget_vs_top", "release_year"]  # inputs to always report (importance, encoding), e.g. the ones this run adds
 PARALLEL = True  # run the two models at the same time (each still uses every core for its grid search)
 TOP_IMPORTANCES = 8  # permutation importances in the summary, per model
 BOTTOM_IMPORTANCES = 20  # the lowest ones too (drop candidates), per model
@@ -74,7 +74,41 @@ COMPARE_TO = "training data: half-life 8y"
 # Several runs in one go: each dict changes some of the settings above for one run (the others stay as set),
 # run in order, with every summary printed together at the end. [] = one run with the settings above.
 # A COMPARE_TO may name an earlier run's RUN_NOTE in this list.
-RUNS = []
+# Simplification, round 1: each run drops one group (box office and critic score can drop different ones in
+# the same run, as the models are independent) and is compared with the reference. Winning groups are then
+# combined in one confirming run; a group that hurts is split.
+REFERENCE_NOTE = RUN_NOTE
+BASE_EXCLUDE = ["distributors", "companies"]
+FLAGS = ["is_re_release", "is_performance", "is_event", "is_anime"]
+WEAK_COMPETITION = ["comp_releases_prev", "comp_releases_week", "comp_releases_next", "comp_prev_top_budget",
+                    "comp_budget_rank", "comp_same_genre", "comp_same_rating"]  # all comp_* but comp_budget_vs_top
+CREW = ["lead", "cast", "director", "writer", "producer", "composer", "cinematographer", "editor"]
+RUNS = [
+    {"RUN_NOTE": REFERENCE_NOTE},
+    {"RUN_NOTE": "simplify: is_special_release replaces the 4 category flags", "COMPARE_TO": REFERENCE_NOTE,
+     "EXCLUDE_COLUMNS": BASE_EXCLUDE + FLAGS, "WATCH_COLUMNS": ["is_special_release"]},
+    {"RUN_NOTE": "simplify: drop unused (box office: release_year, franchise_entries, settings, has_non_english; "
+                 "critic: release_year, franchise_entries, is_franchise, settings, composer/franchise log gross)",
+     "COMPARE_TO": REFERENCE_NOTE,
+     "BOX_OFFICE_EXCLUDE": ["release_year", "franchise_entries", "social_setting", "geographical_setting",
+                            "time_period_setting", "has_non_english"],
+     "CRITIC_SCORE_EXCLUDE": ["release_year", "franchise_entries", "is_franchise", "geographical_setting",
+                              "time_period_setting", "composer_log_gross", "franchise_log_gross"]},
+    {"RUN_NOTE": "simplify: drop comp_* except comp_budget_vs_top", "COMPARE_TO": REFERENCE_NOTE,
+     "EXCLUDE_COLUMNS": EXCLUDE_COLUMNS + WEAK_COMPETITION},
+    {"RUN_NOTE": "simplify: drop weak track records (box office: crew/company critic scores, lead/writer/composer "
+                 "log gross, dist_years_active; critic: crew critic scores)",
+     "COMPARE_TO": REFERENCE_NOTE,
+     "BOX_OFFICE_EXCLUDE": [f"{p}_critic_score" for p in CREW + ["company"]]
+                           + ["lead_log_gross", "writer_log_gross", "composer_log_gross", "dist_years_active"],
+     "CRITIC_SCORE_EXCLUDE": [f"{p}_critic_score" for p in CREW]},
+    {"RUN_NOTE": "simplify: drop market_* (release_year kept)", "COMPARE_TO": REFERENCE_NOTE,
+     "EXCLUDE_COLUMNS": EXCLUDE_COLUMNS + ["market_log_gross_52w", "market_releases_52w"]},
+    {"RUN_NOTE": "simplify: drop school_status (holiday kept)", "COMPARE_TO": REFERENCE_NOTE,
+     "EXCLUDE_COLUMNS": EXCLUDE_COLUMNS + ["school_status"]},
+    {"RUN_NOTE": "simplify: drop holiday (school_status kept)", "COMPARE_TO": REFERENCE_NOTE,
+     "EXCLUDE_COLUMNS": EXCLUDE_COLUMNS + ["holiday"]},
+]
 # ------------------------------------------------------------------------------
 
 SETTING_NAMES = ["RUN_NOTE", "IS_SAMPLE_RUN", "BOX_OFFICE_MODEL", "CRITIC_SCORE_MODEL", "EXCLUDE_COLUMNS",

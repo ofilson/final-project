@@ -242,8 +242,10 @@ NUMERIC_COLUMNS = [
     *TRACK_COLUMNS,
 ]
 CATEGORY_FLAGS = ["is_re_release", "is_performance", "is_event", "is_anime"]  # data/prep/categories.py
+# The rare flags, each below the hgb's minimum leaf size on its own, as one flag a tree can split on.
+SPECIAL_RELEASE_FLAGS = ["is_re_release", "is_performance", "is_event"]
 BINARY_COLUMNS = ["budget_missing", "is_franchise", "is_us", "is_uk", "has_non_english", "opened_limited",
-                  *CATEGORY_FLAGS]
+                  *CATEGORY_FLAGS, "is_special_release"]
 CATEGORICAL_COLUMNS = [
     "rating",
     "genre",
@@ -273,6 +275,7 @@ DERIVED_COLUMNS = {
     "has_non_english": "1 if languages has any code but en",
     "opened_limited": "True/False -> 1/0 (opened before booking)",
     **{flag: "True/False -> 1/0 (categories.py)" for flag in CATEGORY_FLAGS},
+    "is_special_release": "1 if re-release, performance or event",
     "market_log_gross_52w": f"mean log gross, prior {MARKET_WEEKS} wks",
     "market_releases_52w": f"movies booked, prior {MARKET_WEEKS} wks",
     "comp_releases_prev": "movies booked the week before",
@@ -779,6 +782,7 @@ def add_derived(df: pd.DataFrame) -> pd.DataFrame:
     out["has_non_english"] = out["languages"].map(lambda langs: any(lang != "en" for lang in langs)).astype(int)
     for flag in ["opened_limited", *CATEGORY_FLAGS]:
         out[flag] = out[flag].astype(str).str.lower().eq("true").astype(int)
+    out["is_special_release"] = out[SPECIAL_RELEASE_FLAGS].max(axis=1)
     out[CALENDAR_COLUMNS] = calendar_columns(out[WEEK])
     out["production_detail"] = out["production_detail"].map(allowed_production_details)
     return out[FEATURE_COLUMNS]

@@ -65,7 +65,7 @@ from training import (OUTPUT_DIR, describe_importances, describe_model, describe
 IS_SAMPLE_RUN = False  # True: use data/sample_data/sample_final_dataset.csv instead of data/final_dataset.csv
 DATASET_PATH = dataset_path(IS_SAMPLE_RUN)
 MODEL = "hgb"  # "tree" (gen 1) or "hgb" (gen 2)
-EXCLUDE_COLUMNS = ["distributors", "companies"]  # replaced by track records; input columns (features.FEATURE_COLUMNS) to leave out, e.g. ["subgenre"]
+EXCLUDE_COLUMNS = ["distributors", "companies", "is_special_release"]  # multi-hots replaced by track records, is_special_release on trial; input columns (features.FEATURE_COLUMNS) to leave out, e.g. ["subgenre"]
 RUN_NOTE = "gen 2: crew and company track records"  # what changed in this run, for modeling/results/cv_scores.csv
 SCORE_HOLDOUT = False  # True only for the final run (see .kiro/steering/holdout.md)
 # Fit weights (training.sample_weights): half_life_years None = every year counts the same, or e.g. 8

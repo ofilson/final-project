@@ -77,6 +77,15 @@ Compare each on CV only, one change at a time, and keep the two models' input li
 - **Keep/drop rule:** drop when box office CV RMSE is at most about 0.003 worse, critic score at most about 0.05 worse,
   the latest fold isn't clearly worse, and weekly points stay inside the bootstrap gap interval. Ties go to the simpler
   model.
+- **Round 1 (queued in `add_to_registry.py`'s `RUNS`):** candidates from the all-fold importances of the half-life
+  runs. Every run is compared with `simplify: reference (box office half-life 8y)`, not with the run before, so the
+  groups are independent; the winners are combined in one confirming run afterwards. A run can drop a different group
+  for each model. Groups: `is_special_release` (new in `features.py`: re-release, performance or event) replacing the
+  four flags, which score 0 in every fold for both models; unused columns (`release_year` is 0 in every fold for
+  both models); `comp_*` except `comp_budget_vs_top`; weak track records (box office: every crew and company
+  `*_critic_score`, `lead`/`writer`/`composer_log_gross`, `dist_years_active`; critic score: the crew
+  `*_critic_score` columns, which is also the fold spread check below); `market_*`; `school_status` vs `holiday`.
+  Not candidates: `budget_missing` (it marks the median-filled budgets that `hgb` blanks).
 - **Drop what has no effect.** Step 3's importance lists (last fold only, so noisy) had these at or below 0: for box office `is_uk`, `is_performance`, `is_anime`, `genres`, `social_setting`, `geographical_setting`, `companies` and `source`; for critic score `is_franchise`, `is_event`, `is_anime`, `social_setting`, `geographical_setting`, `time_period_setting`, `num_languages` and `source`. `opened_limited` barely helps box office (+0.015 ± 0.011) but is the third input for critic score.
 - **Combine the rare category flags.** `is_re_release` (about 6 training movies), `is_event` (about 23) and `is_performance` (about 41) are fewer than the minimum leaf size (40), so a tree can never split on them. One `is_special_release` flag (any of the three, about 70 movies) could be used.
 - **Gen 2 follow-ups.** Candidates from the gen 2 runs (importances are the latest fold only, so noisy):
