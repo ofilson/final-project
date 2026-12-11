@@ -72,9 +72,12 @@ Columns not used as inputs (see FEATURE_COLUMNS for the ones that are):
     Identifiers  movie_key, movie_name, tmdb_original_title, imdb_id, tmdb_id.
     Provenance   the *_source columns: where a value came from, not the movie.
                  budget_missing already covers budget_source = "median".
-    Gen 1        tmdb_keywords, companies beyond the top ones, and the people
-                 columns (cast and crew, names and ids): too many values that
-                 each appear in only a few movies. See FUTURE_ENHANCEMENTS.md.
+    Gen 1        tmdb_keywords and the cast and crew names: too many values
+                 that each appear in only a few movies. The people ids, the
+                 companies and the distributors are used through their track
+                 records instead (TRACK_GROUPS, add_track_records); the
+                 companies and distributors multi-hots are still there but are
+                 excluded in the model scripts.
     Labels       production_detail labels outside PRODUCTION_DETAIL_LABELS:
                  only known after release ("Famously Bad", "Remade") or from
                  watching the film ("Scene in End Credits", "Unnamed
