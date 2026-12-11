@@ -111,8 +111,16 @@ Compare each on CV only, one change at a time, and keep the two models' input li
   - **Market trend:** confirms what its gen 2 run showed (RMSE worse when it came in); both models are better
     without it.
   - Weekly points stay inside the reference's gap interval in every run (the unused run's 1,245 included).
+- **Round 2 (queued in `RUNS`):** run 1 combines round 1's drops (both models: the 4 flags and `market_*`; critic
+  score also the weak `comp_*`, the crew `*_critic_score` columns and `school_status`). These are now the base
+  settings in the runner and in each model script's `EXCLUDE_COLUMNS`. Runs 2-5 split the groups that failed, each
+  compared with run 1: unused part 1 (box office `release_year`, `franchise_entries`, `has_non_english`; critic
+  `release_year`, `franchise_entries`, `is_franchise`, geographical and time period settings), unused part 2 (box
+  office the 3 settings lists; critic `composer_log_gross`, `franchise_log_gross`), box office release and
+  same-genre/rating counts (keeping `comp_budget_rank`, `comp_prev_top_budget`) with critic `holiday`, and box office
+  `lead`/`writer`/`composer_log_gross` with `dist_years_active`.
 - **Drop what has no effect.** Step 3's importance lists (last fold only, so noisy) had these at or below 0: for box office `is_uk`, `is_performance`, `is_anime`, `genres`, `social_setting`, `geographical_setting`, `companies` and `source`; for critic score `is_franchise`, `is_event`, `is_anime`, `social_setting`, `geographical_setting`, `time_period_setting`, `num_languages` and `source`. `opened_limited` barely helps box office (+0.015 ± 0.011) but is the third input for critic score.
-- **Combine the rare category flags.** `is_re_release` (about 6 training movies), `is_event` (about 23) and `is_performance` (about 41) are fewer than the minimum leaf size (40), so a tree can never split on them. One `is_special_release` flag (any of the three, about 70 movies) could be used.
+- **Combine the rare category flags (done, dropped instead).** `is_re_release` (about 6 training movies), `is_event` (about 23) and `is_performance` (about 41) are fewer than the minimum leaf size (40), so a tree can never split on them. The combined `is_special_release` flag scored 0 in every fold too (round 1), so it was removed from `features.py` and all four flags are left out. The flags stay in the data for the budget rules and the critic score target.
 - **Gen 2 follow-ups.** Candidates from the gen 2 runs (importances are the latest fold only, so noisy):
   `comp_*` except `comp_budget_vs_top` (near 0), `franchise_entries` (0), `dist_movies_recent` and
   `dist_years_active` for box office (below 0), `company_log_gross`, `composer_log_gross` and

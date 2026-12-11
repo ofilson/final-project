@@ -48,7 +48,14 @@ from training import (OUTPUT_DIR, describe_importances, describe_model, describe
 IS_SAMPLE_RUN = False  # True: use data/sample_data/sample_final_dataset.csv instead of data/final_dataset.csv
 DATASET_PATH = dataset_path(IS_SAMPLE_RUN)
 MODEL = "hgb"  # "tree" (gen 1) or "hgb" (gen 2)
-EXCLUDE_COLUMNS = ["distributors", "companies", "is_special_release"]  # multi-hots replaced by track records, is_special_release on trial; input columns (features.FEATURE_COLUMNS) to leave out, e.g. ["subgenre"]
+# Input columns (features.FEATURE_COLUMNS) to leave out: the multi-hots replaced by track records, then the
+# simplification step's drops (FUTURE_ENHANCEMENTS.md).
+EXCLUDE_COLUMNS = ["distributors", "companies", "is_re_release", "is_performance", "is_event", "is_anime", "market_log_gross_52w", "market_releases_52w",
+                   "comp_releases_prev", "comp_releases_week", "comp_releases_next", "comp_prev_top_budget",
+                   "comp_budget_rank", "comp_same_genre", "comp_same_rating",
+                   *[f"{p}_critic_score" for p in ["lead", "cast", "director", "writer", "producer", "composer",
+                                                   "cinematographer", "editor"]],
+                   "school_status"]
 RUN_NOTE = "gen 2: crew and company track records"  # what changed in this run, for modeling/results/cv_scores.csv
 SCORE_HOLDOUT = False  # True only for the final run (see .kiro/steering/holdout.md)
 # Fit weights (training.sample_weights): half_life_years None = every year counts the same, or e.g. 8
