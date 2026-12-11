@@ -58,7 +58,7 @@ EXCLUDE_COLUMNS = ["distributors", "companies", "subgenre", "is_re_release", "is
                                                    "cinematographer", "editor"]],
                    "school_status", "holiday", "release_year", "franchise_entries", "is_franchise",
                    "geographical_setting", "time_period_setting", "composer_log_gross", "franchise_log_gross"]
-RUN_NOTE = "gen 2: crew and company track records"  # what changed in this run, for modeling/results/cv_scores.csv
+RUN_NOTE = "mk2 final: holdout"  # what changed in this run, for modeling/results/cv_scores.csv
 SCORE_HOLDOUT = False  # True only for the final run (see .kiro/steering/holdout.md)
 # Fit weights (training.sample_weights): half_life_years None = every year counts the same, or e.g. 8
 # (a movie 8 years older than the latest one in the fit counts half); covid_weight scales 2020-2021

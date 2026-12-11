@@ -188,6 +188,10 @@ Compare each on CV only, one change at a time, and keep the two models' input li
   office: learning rate 0.005/0.01/0.02, 1000/2000 iterations, 15/31 leaves, minimum leaf 20/40, L2 0.3/1.0;
   critic: 0.03/0.05, 200/400/800, 15/31, 80/160, L2 0/1; 48 settings each), against `subgenre: dropped (both
   models)`.
+- **Grid 2 results (done):** box office CV RMSE 1.2028 -> 1.1996 (latest fold 1.2040 -> 1.2017), critic 21.817 ->
+  21.811 (22.802 -> 22.672), weekly points 1,213 -> 1,222 (gap +0.263 [0.212, 0.314]). Within noise of the first
+  widened grid, so tuning is done. These are the mk2 models: the scripts' `EXCLUDE_COLUMNS`, `SAMPLE_WEIGHTS` and
+  `PARAM_GRIDS` as committed. Next: score the holdout once (scripts, not the runner).
 - **Drop what has no effect.** Step 3's importance lists (last fold only, so noisy) had these at or below 0: for box office `is_uk`, `is_performance`, `is_anime`, `genres`, `social_setting`, `geographical_setting`, `companies` and `source`; for critic score `is_franchise`, `is_event`, `is_anime`, `social_setting`, `geographical_setting`, `time_period_setting`, `num_languages` and `source`. `opened_limited` barely helps box office (+0.015 ± 0.011) but is the third input for critic score.
 - **Combine the rare category flags (done, dropped instead).** `is_re_release` (about 6 training movies), `is_event` (about 23) and `is_performance` (about 41) are fewer than the minimum leaf size (40), so a tree can never split on them. The combined `is_special_release` flag scored 0 in every fold too (round 1), so it was removed from `features.py` and all four flags are left out. The flags stay in the data for the budget rules and the critic score target.
 - **Gen 2 follow-ups.** Candidates from the gen 2 runs (importances are the latest fold only, so noisy):
