@@ -35,11 +35,11 @@ from features import FEATURE_COLUMNS, dataset_path  # noqa: E402
 from training import MODELS, OUTPUT_DIR, RESULTS_DIR  # noqa: E402
 
 # --- Settings: edit these before a run ---------------------------------------
-RUN_NOTE = "gen 2: distributor track record, no distributors multi-hot"  # what changed in this run (required), for every row this run adds to modeling/results/
+RUN_NOTE = "gen 2: distributor track record + multi-hot"  # what changed in this run (required), for every row this run adds to modeling/results/
 IS_SAMPLE_RUN = False  # True: the sample data, nothing is added to modeling/results/
 BOX_OFFICE_MODEL = "hgb"  # "tree" (gen 1) or "hgb" (gen 2)
 CRITIC_SCORE_MODEL = "hgb"
-EXCLUDE_COLUMNS = ["distributors"]  # input columns (features.FEATURE_COLUMNS) left out of both models, e.g. ["release_year"]
+EXCLUDE_COLUMNS = []  # input columns (features.FEATURE_COLUMNS) left out of both models, e.g. ["release_year"]
 BOX_OFFICE_EXCLUDE = []  # left out of the box office model only (on top of EXCLUDE_COLUMNS)
 CRITIC_SCORE_EXCLUDE = []  # left out of the critic score model only
 # None: the script's PARAM_GRIDS for the model. Or a grid of its own, e.g.
