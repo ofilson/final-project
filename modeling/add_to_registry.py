@@ -9,8 +9,9 @@ modeling/results/ as the scripts do on their own (sample runs add none).
 While it runs, a progress line shows each script's stage, and the grid search's
 finished fits. The scripts' full output goes to modeling/output/logs/ (not
 committed). At the end it prints a short summary to paste back: the change
-against the previous registry rows, each fold's RMSE, the top permutation
-importances, the WATCH_COLUMNS and any train/holdout input gaps ("<- check").
+against the previous registry rows, each fold's RMSE, the top and lowest
+permutation importances (mean over the folds), the WATCH_COLUMNS and any
+train/holdout input gaps ("<- check").
 
 Cross-validation only: the holdout (SCORE_HOLDOUT, EVALUATE_ON = "holdout") is
 for the final run of mk2, done with the scripts themselves
@@ -33,10 +34,10 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from features import FEATURE_COLUMNS, dataset_path  # noqa: E402
-from training import MODELS, OUTPUT_DIR, RESULTS_DIR  # noqa: E402
+from training import MODELS, NO_WEIGHTS, OUTPUT_DIR, RESULTS_DIR, describe_weights  # noqa: E402
 
 # --- Settings: edit these before a run ---------------------------------------
-RUN_NOTE = "gen 2: crew and company track records"  # what changed in this run (required), for every row this run adds to modeling/results/
+RUN_NOTE = "simplify: reference (pinned grid, all-fold importances)"  # what changed in this run (required), for every row this run adds to modeling/results/
 IS_SAMPLE_RUN = False  # True: the sample data, nothing is added to modeling/results/
 BOX_OFFICE_MODEL = "hgb"  # "tree" (gen 1) or "hgb" (gen 2)
 CRITIC_SCORE_MODEL = "hgb"
@@ -45,21 +46,31 @@ BOX_OFFICE_EXCLUDE = []  # left out of the box office model only (on top of EXCL
 CRITIC_SCORE_EXCLUDE = []  # left out of the critic score model only
 # None: the script's PARAM_GRIDS for the model. Or a grid of its own, e.g.
 # {"model__learning_rate": [0.01, 0.03], "model__max_iter": [500, 1000], ...}
-BOX_OFFICE_GRID = None
-CRITIC_SCORE_GRID = None
+# Simplification step: pinned to the best settings of "gen 2: crew and company track records" (one fit per
+# fold, much faster). Widen the grids again once the inputs are settled.
+BOX_OFFICE_GRID = {"model__learning_rate": [0.03], "model__max_iter": [500], "model__max_leaf_nodes": [15],
+                   "model__min_samples_leaf": [40], "model__l2_regularization": [1.0]}
+CRITIC_SCORE_GRID = {"model__learning_rate": [0.03], "model__max_iter": [200], "model__max_leaf_nodes": [15],
+                     "model__min_samples_leaf": [40], "model__l2_regularization": [0.0]}
+# Fit weights (training.sample_weights), per model: half_life_years None = off, or e.g. 8 (a movie 8 years
+# older than the fit's latest counts half); covid_weight scales 2020-2021 (1.0 = off). Scores stay unweighted.
+BOX_OFFICE_WEIGHTS = {"half_life_years": None, "covid_weight": 1.0}
+CRITIC_SCORE_WEIGHTS = {"half_life_years": None, "covid_weight": 1.0}
 CV_SPLITS = 5  # time-ordered folds, the same for both models
 ASSUMED_BUDGETS_IN_BASELINE = False  # evaluate.py: True counts median-filled budgets as real ones
 WATCH_COLUMNS = [f"{p}_{s}" for p in ["lead", "cast", "director", "writer", "producer", "composer", "cinematographer", "editor", "company"] for s in ["log_gross", "critic_score"]]  # inputs to always report (importance, encoding), e.g. the ones this run adds
 PARALLEL = True  # run the two models at the same time (each still uses every core for its grid search)
 TOP_IMPORTANCES = 8  # permutation importances in the summary, per model
+BOTTOM_IMPORTANCES = 20  # the lowest ones too (drop candidates), per model
 # The registry run the summary compares with (its RUN_NOTE, the latest row with that note and the same
 # models). None: the latest earlier row with the same models.
-COMPARE_TO = "gen 2: franchise track record, is_franchise without hindsight"
+COMPARE_TO = "gen 2: crew and company track records"
 # ------------------------------------------------------------------------------
 
 SETTING_NAMES = ["RUN_NOTE", "IS_SAMPLE_RUN", "BOX_OFFICE_MODEL", "CRITIC_SCORE_MODEL", "EXCLUDE_COLUMNS",
-                 "BOX_OFFICE_EXCLUDE", "CRITIC_SCORE_EXCLUDE", "BOX_OFFICE_GRID", "CRITIC_SCORE_GRID", "CV_SPLITS",
-                 "ASSUMED_BUDGETS_IN_BASELINE", "WATCH_COLUMNS", "PARALLEL", "TOP_IMPORTANCES", "COMPARE_TO"]
+                 "BOX_OFFICE_EXCLUDE", "CRITIC_SCORE_EXCLUDE", "BOX_OFFICE_GRID", "CRITIC_SCORE_GRID",
+                 "BOX_OFFICE_WEIGHTS", "CRITIC_SCORE_WEIGHTS", "CV_SPLITS", "ASSUMED_BUDGETS_IN_BASELINE",
+                 "WATCH_COLUMNS", "PARALLEL", "TOP_IMPORTANCES", "BOTTOM_IMPORTANCES", "COMPARE_TO"]
 SNAPSHOT_ENV = "ADD_TO_REGISTRY_SETTINGS"
 # A worker uses the settings main() read at launch (passed as JSON), not the file as it is when the worker
 # starts, so editing this file during a run can't change the run (evaluate.py starts minutes later).
@@ -74,6 +85,7 @@ SETTINGS = {
     "box_office": (BOX_OFFICE_MODEL, EXCLUDE_COLUMNS + BOX_OFFICE_EXCLUDE, BOX_OFFICE_GRID),
     "critic_score": (CRITIC_SCORE_MODEL, EXCLUDE_COLUMNS + CRITIC_SCORE_EXCLUDE, CRITIC_SCORE_GRID),
 }
+WEIGHTS = {"box_office": BOX_OFFICE_WEIGHTS, "critic_score": CRITIC_SCORE_WEIGHTS}
 FIT_DONE = re.compile(r"\[CV[^\]]*\] END")
 FIT_TOTAL = re.compile(r"totalling (\d+) fits")
 HEADING = re.compile(r"^=== (\d+)\. ([^=]+?) =", re.M)
@@ -98,6 +110,7 @@ def run_worker(job: str) -> int:
         script.EXCLUDE_COLUMNS = list(exclude)
         script.SCORE_HOLDOUT = False
         script.CV_SPLITS = CV_SPLITS
+        script.SAMPLE_WEIGHTS = {**NO_WEIGHTS, **WEIGHTS[job]}
         script.TOP_FEATURES = len(FEATURE_COLUMNS)  # every input, so WATCH_COLUMNS are always in the log
         if grid is not None:
             script.PARAM_GRIDS = {**script.PARAM_GRIDS, model: grid}
@@ -259,20 +272,21 @@ def fold_lines(text: str) -> list[str]:
     return [f"{fold} {score} ({first[:7]}..{last[:7]})" for fold, first, last, score in folds]
 
 
-def importances(text: str) -> list[tuple[str, float, float]]:
-    """(column, mean, std) of the permutation importances, highest first."""
-    block = text.split("Permutation importance on fold", 1)
+def importances(text: str) -> list[tuple[str, float, float, str]]:
+    """(column, mean, std, folds above 0 like '3/5' or '') of the permutation importances, highest first."""
+    block = text.split("Permutation importance", 1)
     if len(block) < 2:
         return []
-    rows = re.findall(r"^  (\S+)\s+([+-][\d.]+) ± ([\d.]+)$", block[1], re.M)
-    return [(name, float(mean), float(std)) for name, mean, std in rows]
+    rows = re.findall(r"^  (\S+)\s+([+-][\d.]+) ± ([\d.]+)(?:.*?above 0 in (\d+/\d+))?", block[1], re.M)
+    return [(name, float(mean), float(std), positive) for name, mean, std, positive in rows]
 
 
 def model_summary(job: Job, new, old) -> list[str]:
     text = job.text()
     model, exclude, grid = SETTINGS[job.name]
     lines = [f"{LABELS[job.name]} ({model}, {clock(job.finished - job.started)}"
-             + (", own grid" if grid is not None else "") + f", excluded: {', '.join(exclude) or 'none'})"]
+             + (", own grid" if grid is not None else "") + f", weights: {describe_weights(WEIGHTS[job.name])}"
+             + f", excluded: {', '.join(exclude) or 'none'})"]
     if new is not None:
         if job.name == "box_office":
             extra = f"  median error factor {change(new, old, 'oof_median_error_factor', 3)}"
@@ -287,9 +301,13 @@ def model_summary(job: Job, new, old) -> list[str]:
         lines.append("  folds: " + " | ".join(folds))
     ranked = importances(text)
     if ranked:
-        lines.append("  top importances: " + ", ".join(f"{name} {mean:+.3f}" for name, mean, _ in
+        lines.append("  top importances: " + ", ".join(f"{name} {mean:+.3f}" for name, mean, _, _ in
                                                        ranked[:TOP_IMPORTANCES]))
-        names = [name for name, _, _ in ranked]
+        if BOTTOM_IMPORTANCES:
+            lowest = ranked[-BOTTOM_IMPORTANCES:][::-1]  # lowest first: "column +mean (folds above 0)"
+            lines.append(f"  lowest importances (of {len(ranked)}): " + ", ".join(
+                f"{name} {mean:+.4f}" + (f" ({positive})" if positive else "") for name, mean, _, positive in lowest))
+        names = [name for name, _, _, _ in ranked]
         if len(WATCH_COLUMNS) > 4:  # many: one compact line, "column +mean (rank)"
             found = [(names.index(c), c) for c in WATCH_COLUMNS if c in names]
             lines.append(f"  watch (of {len(names)}): " + ", ".join(
@@ -299,7 +317,7 @@ def model_summary(job: Job, new, old) -> list[str]:
                 lines.append(f"  watch, not in the importances (excluded?): {', '.join(missing)}")
         for column in (WATCH_COLUMNS if len(WATCH_COLUMNS) <= 4 else []):
             if column in names:
-                _, mean, std = ranked[names.index(column)]
+                _, mean, std, _ = ranked[names.index(column)]
                 lines.append(f"  watch {column}: {mean:+.4f} ± {std:.4f} (rank {names.index(column) + 1} of "
                              f"{len(names)})")
             else:
@@ -381,6 +399,9 @@ def check_settings() -> None:
             problems.append(f"{name} excludes unknown column(s) {', '.join(unknown)}")
         if grid is not None and not all(key.startswith("model__") for key in grid):
             problems.append(f"{name} grid keys must start with model__")
+        unknown = [key for key in WEIGHTS[name] if key not in NO_WEIGHTS]
+        if unknown:
+            problems.append(f"{name} weights have unknown key(s) {', '.join(unknown)} (use {', '.join(NO_WEIGHTS)})")
     unknown = [c for c in WATCH_COLUMNS if c not in FEATURE_COLUMNS]
     if unknown:
         problems.append(f"WATCH_COLUMNS has unknown column(s) {', '.join(unknown)}")
@@ -399,7 +420,8 @@ def main() -> int:
     print(f'Registry run "{RUN_NOTE}"' + (" on the sample data" if IS_SAMPLE_RUN else ""))
     for name in MODEL_JOBS:
         model, exclude, grid = SETTINGS[name]
-        print(f"  {LABELS[name]:13} {model}, excluded: {', '.join(exclude) or 'none'}"
+        print(f"  {LABELS[name]:13} {model}, weights: {describe_weights(WEIGHTS[name])}, "
+              f"excluded: {', '.join(exclude) or 'none'}"
               + (f", grid {grid}" if grid is not None else ", the script's grid"))
     print(f"  then evaluate.py on the cross-validation weeks. Logs: {LOG_DIR}")
     rows_before = {name: len(registry(name)) for name in ("cv_scores.csv", "weekly_picks.csv")}

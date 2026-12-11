@@ -70,6 +70,13 @@ Current inputs: `EXCLUDE_COLUMNS = ["distributors", "companies"]` (both replaced
 
 ## Simplifying the inputs (after step 3)
 Compare each on CV only, one change at a time, and keep the two models' input lists separate if they differ (`EXCLUDE_COLUMNS` in each script).
+- **Setup (done):** `add_to_registry.py` pins both grids to the best settings of the crew and company run (one fit per
+  fold; widen them again at the end). Permutation importances are now the mean over all 5 folds (each fold's own
+  model), with the last fold and the number of folds above 0 alongside, and the runner's summary lists the lowest 20.
+  Related columns are dropped as a group, and a group is split only if dropping it hurts.
+- **Keep/drop rule:** drop when box office CV RMSE is at most about 0.003 worse, critic score at most about 0.05 worse,
+  the latest fold isn't clearly worse, and weekly points stay inside the bootstrap gap interval. Ties go to the simpler
+  model.
 - **Drop what has no effect.** Step 3's importance lists (last fold only, so noisy) had these at or below 0: for box office `is_uk`, `is_performance`, `is_anime`, `genres`, `social_setting`, `geographical_setting`, `companies` and `source`; for critic score `is_franchise`, `is_event`, `is_anime`, `social_setting`, `geographical_setting`, `time_period_setting`, `num_languages` and `source`. `opened_limited` barely helps box office (+0.015 ± 0.011) but is the third input for critic score.
 - **Combine the rare category flags.** `is_re_release` (about 6 training movies), `is_event` (about 23) and `is_performance` (about 41) are fewer than the minimum leaf size (40), so a tree can never split on them. One `is_special_release` flag (any of the three, about 70 movies) could be used.
 - **Gen 2 follow-ups.** Candidates from the gen 2 runs (importances are the latest fold only, so noisy):
@@ -89,8 +96,15 @@ Compare each on CV only, one change at a time, and keep the two models' input li
 - **Widen the `hgb` grids.** Every best setting in step 3 was on the edge of its grid (learning rate 0.03, 500 iterations, 15 leaves, minimum leaf 40, L2 1.0), so the best may lie outside. Do it after the inputs are simplified.
 
 ## Training data
-- **COVID years:** drop 2020-2021 from training or flag them.
-- **Weight recent years more** (`sample_weight`).
+Done first, before the simplification runs. Fit weights are `SAMPLE_WEIGHTS` in each model script and
+`BOX_OFFICE_WEIGHTS`/`CRITIC_SCORE_WEIGHTS` in `add_to_registry.py` (`training.sample_weights`): only fitting is weighted,
+the scores stay unweighted, and the registry logs them (`sample_weights`).
+- **COVID years:** drop 2020-2021 from training or flag them. `covid_weight` (0 = left out of fitting). Note: no CV
+  fold trains on 2020-2021 (the latest fold trains to 2019-09 and scores 2019-09 to 2023-12), so CV can't measure this
+  setting or a COVID flag; only the final model's refit sees those years. Needs its own check (e.g. one extra fold that
+  trains to 2021-12 and scores 2022-2023) or a decision on principle.
+- **Weight recent years more** (`sample_weight`). `half_life_years`, counted back from each fit's latest movie, weights
+  scaled to mean 1 so `l2_regularization` keeps its strength.
 - **Critic score target:** the holdout median is higher than training (56.7 vs 49.2). Check drift by year and source, and the fan-driven releases (concerts, anime) with only IMDb scores. Options: rank scores within release year, require Metascore or Rotten Tomatoes, weight by `critical_score_count`, adjust IMDb by film age. Leave re-releases out of the target.
 
 ## Holdout

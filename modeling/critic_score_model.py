@@ -41,9 +41,8 @@ from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from features import (HOLDOUT_START, TARGETS, WEEK, add_derived, dataset_path, describe_features,  # noqa: E402
                       describe_preprocessor, heading, holdout_split, load_dataset, weekend_folds)
-from training import (OUTPUT_DIR, describe_importances, describe_model, last_fold_rmse, log_result,  # noqa: E402
-                      out_of_fold,
-                      print_week_ranking, report_tuning, save_outputs, tune, week_ranking)
+from training import (OUTPUT_DIR, describe_importances, describe_model, describe_weights, last_fold_rmse,  # noqa: E402
+                      log_result, out_of_fold, print_week_ranking, report_tuning, save_outputs, tune, week_ranking)
 
 # --- Settings: edit these before a run ---------------------------------------
 IS_SAMPLE_RUN = False  # True: use data/sample_data/sample_final_dataset.csv instead of data/final_dataset.csv
@@ -52,6 +51,10 @@ MODEL = "hgb"  # "tree" (gen 1) or "hgb" (gen 2)
 EXCLUDE_COLUMNS = ["distributors", "companies"]  # replaced by track records; input columns (features.FEATURE_COLUMNS) to leave out, e.g. ["subgenre"]
 RUN_NOTE = "gen 2: crew and company track records"  # what changed in this run, for modeling/results/cv_scores.csv
 SCORE_HOLDOUT = False  # True only for the final run (see .kiro/steering/holdout.md)
+# Fit weights (training.sample_weights): half_life_years None = every year counts the same, or e.g. 8
+# (a movie 8 years older than the latest one in the fit counts half); covid_weight scales 2020-2021
+# (1.0 = off, 0.0 = left out of fitting). Scores are never weighted.
+SAMPLE_WEIGHTS = {"half_life_years": None, "covid_weight": 1.0}
 CV_SPLITS = 5  # time-ordered folds; keep the same in box_office_model.py for evaluate.py
 RANDOM_STATE = 42
 PARAM_GRIDS = {
@@ -113,12 +116,13 @@ def main() -> int:
           f"on the next block.")
     train_y = train[TARGET]
     folds = weekend_folds(train[WEEK], CV_SPLITS)
-    search = tune(MODEL, grid, train_X, train_y, folds, RANDOM_STATE, EXCLUDE_COLUMNS)
+    print(f"Fit weights: {describe_weights(SAMPLE_WEIGHTS)}.")
+    search = tune(MODEL, grid, train_X, train_y, folds, RANDOM_STATE, EXCLUDE_COLUMNS, SAMPLE_WEIGHTS)
     report_tuning(search, folds, train[WEEK])
     describe_preprocessor(search.best_estimator_.named_steps["features"])
 
     heading("6. Out-of-fold predictions")
-    oof, last_fold_model = out_of_fold(search, train_X, train_y, folds)
+    oof, fold_models = out_of_fold(search, train_X, train_y, folds)
     oof_actual, oof_predicted = train_y.iloc[oof["row"]], oof["predicted"].to_numpy()
     cv_scores = scores(oof_actual, oof_predicted)
     print_scores(f"Every fold's scoring movies ({len(oof):,}), each predicted by the model of its fold:",
@@ -126,7 +130,7 @@ def main() -> int:
     ranking = week_ranking(train[WEEK].iloc[oof["row"]], oof_actual, oof_predicted)
     print_week_ranking(ranking, "critic score")
     describe_model(search.best_estimator_)
-    describe_importances(last_fold_model, train_X, train_y, folds, TOP_FEATURES, RANDOM_STATE)
+    describe_importances(fold_models, train_X, train_y, folds, TOP_FEATURES, RANDOM_STATE)
     save_outputs(NAME, search, train, oof, TARGET, oof_predicted.round(1))
 
     heading("7. Holdout")
@@ -160,6 +164,7 @@ def main() -> int:
             "cv_rmse": round(-search.cv_results_["mean_test_rmse"][best], 4),
             "cv_rmse_std": round(search.cv_results_["std_test_rmse"][best], 4),
             "cv_rmse_last_fold": round(last_fold_rmse(search, folds), 4), "excluded": "|".join(EXCLUDE_COLUMNS),
+            "sample_weights": describe_weights(SAMPLE_WEIGHTS),
             "cv_r2": round(search.cv_results_["mean_test_r2"][best], 4),
             "oof_within_points": round(cv_scores["within"], 3),
             "oof_week_spearman": round(ranking["week_spearman"], 3), "oof_week_top1": round(ranking["week_top1"], 3),
