@@ -310,10 +310,12 @@ def load_dataset(path: Path, report: bool = False) -> pd.DataFrame:
         items = [f"{year}: {count:>4}" for year, count in per_year.items()]
         for start in range(0, len(items), 7):
             print("  " + "   ".join(items[start:start + 7]))
+        partial = df[WEEK] < df[WEEK].min() + pd.Timedelta(weeks=MARKET_WEEKS)
         blank = df[MARKET_COLUMNS[0]].isna()
         print(f"Market trend ({', '.join(MARKET_COLUMNS)}): from the {MARKET_WEEKS} weeks before each movie's week, "
-              f"every movie in the file (training and holdout alike). {int(blank.sum()):,} movies booked before "
-              f"{df[WEEK].min() + pd.Timedelta(weeks=MARKET_WEEKS):%Y-%m-%d} have no full window and are blank.")
+              f"every movie in the file (training and holdout alike). {int(partial.sum()):,} movies booked before "
+              f"{df[WEEK].min() + pd.Timedelta(weeks=MARKET_WEEKS):%Y-%m-%d} use the weeks seen so far (release "
+              f"count scaled to {MARKET_WEEKS} weeks); {int(blank.sum()):,} in the first week are blank.")
         print("List columns read from JSON (movies with at least one item, average items per movie):")
         for name in JSON_LIST_COLUMNS:
             lengths = df[name].map(len)
@@ -331,15 +333,21 @@ def add_market_trend(df: pd.DataFrame) -> pd.DataFrame:
 
     Built from every movie in the file before the holdout split, so a movie's
     values are the same whether it is in training or the holdout (the earlier
-    movies are known by then either way). Weeks without a full window (the first
-    MARKET_WEEKS weeks of the data) are blank."""
+    movies are known by then either way).
+
+    In the first MARKET_WEEKS weeks of the data the window holds only the weeks
+    seen so far (week 10 averages the 9 weeks before it). The release count is
+    scaled to a MARKET_WEEKS rate there (count * MARKET_WEEKS / weeks seen), so it
+    is comparable with full windows. The data's first week has no earlier weeks
+    and is blank."""
     log_gross = np.log1p(df[TARGETS["booking_weekend"]].astype(float))
     weekly = pd.DataFrame({"total": log_gross, "movies": 1.0}).groupby(df[WEEK]).sum().sort_index()
     # Weeks are Fridays: [week - 52 weeks, week) holds the 52 weeks before it.
     window = weekly.rolling(pd.Timedelta(weeks=MARKET_WEEKS), closed="left").sum()
-    window.loc[window.index < weekly.index.min() + pd.Timedelta(weeks=MARKET_WEEKS)] = np.nan
+    weeks_seen = np.minimum((weekly.index - weekly.index.min()).days.to_numpy() // 7, MARKET_WEEKS)
+    weeks_seen = pd.Series(weeks_seen, index=weekly.index, dtype=float).replace(0, np.nan)
     market = pd.DataFrame({MARKET_COLUMNS[0]: window["total"] / window["movies"],
-                           MARKET_COLUMNS[1]: window["movies"]})
+                           MARKET_COLUMNS[1]: window["movies"] * MARKET_WEEKS / weeks_seen})
     return market.reindex(df[WEEK]).set_axis(df.index)
 
 
