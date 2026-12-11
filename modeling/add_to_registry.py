@@ -21,6 +21,7 @@ Usage (from the repo root), after adjusting the settings below:
 """
 
 import importlib
+import json
 import os
 import re
 import subprocess
@@ -35,7 +36,7 @@ from features import FEATURE_COLUMNS, dataset_path  # noqa: E402
 from training import MODELS, OUTPUT_DIR, RESULTS_DIR  # noqa: E402
 
 # --- Settings: edit these before a run ---------------------------------------
-RUN_NOTE = "gen 2: franchise track record"  # what changed in this run (required), for every row this run adds to modeling/results/
+RUN_NOTE = "gen 2: franchise track record, is_franchise without hindsight"  # what changed in this run (required), for every row this run adds to modeling/results/
 IS_SAMPLE_RUN = False  # True: the sample data, nothing is added to modeling/results/
 BOX_OFFICE_MODEL = "hgb"  # "tree" (gen 1) or "hgb" (gen 2)
 CRITIC_SCORE_MODEL = "hgb"
@@ -53,8 +54,17 @@ PARALLEL = True  # run the two models at the same time (each still uses every co
 TOP_IMPORTANCES = 8  # permutation importances in the summary, per model
 # The registry run the summary compares with (its RUN_NOTE, the latest row with that note and the same
 # models). None: the latest earlier row with the same models.
-COMPARE_TO = "gen 2: distributor track record, no distributors multi-hot"
+COMPARE_TO = "gen 2: franchise track record"
 # ------------------------------------------------------------------------------
+
+SETTING_NAMES = ["RUN_NOTE", "IS_SAMPLE_RUN", "BOX_OFFICE_MODEL", "CRITIC_SCORE_MODEL", "EXCLUDE_COLUMNS",
+                 "BOX_OFFICE_EXCLUDE", "CRITIC_SCORE_EXCLUDE", "BOX_OFFICE_GRID", "CRITIC_SCORE_GRID", "CV_SPLITS",
+                 "ASSUMED_BUDGETS_IN_BASELINE", "WATCH_COLUMNS", "PARALLEL", "TOP_IMPORTANCES", "COMPARE_TO"]
+SNAPSHOT_ENV = "ADD_TO_REGISTRY_SETTINGS"
+# A worker uses the settings main() read at launch (passed as JSON), not the file as it is when the worker
+# starts, so editing this file during a run can't change the run (evaluate.py starts minutes later).
+if SNAPSHOT_ENV in os.environ:
+    globals().update(json.loads(os.environ[SNAPSHOT_ENV]))
 
 REPO_DIR = Path(__file__).resolve().parent.parent
 LOG_DIR = OUTPUT_DIR / "logs"
@@ -106,7 +116,8 @@ class Job:
 
     def start(self) -> None:
         LOG_DIR.mkdir(parents=True, exist_ok=True)
-        env = {**os.environ, "PYTHONUNBUFFERED": "1"}  # the grid search's workers write their lines at once
+        env = {**os.environ, "PYTHONUNBUFFERED": "1",  # the grid search's workers write their lines at once
+               SNAPSHOT_ENV: json.dumps({name: globals()[name] for name in SETTING_NAMES})}
         with open(self.log, "w", encoding="utf-8") as out:
             self.process = subprocess.Popen([sys.executable, "-u", str(Path(__file__).resolve()), "--worker", self.name],
                                             stdout=out, stderr=subprocess.STDOUT, cwd=REPO_DIR, env=env)

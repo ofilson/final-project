@@ -197,6 +197,10 @@ TRACK_GROUPS = {
     "dist": ("distributors", ("activity",)),
     "franchise": ("franchise", ("entries",)),
 }
+# franchise_known: signs a tagged movie is a sequel, known before release (see franchise_known).
+# A sequel number (2-9 or II-X) at the end of the title or before a colon, or "Part"/"Chapter" + a word.
+SEQUEL_TITLE = r"(?:\b(?:[2-9]|II|III|IV|V|VI|VII|VIII|IX|X)\b\s*(?::|$))|\b(?:Part|Chapter)\s+\w+"
+SEQUEL_DETAIL_LABELS = {"Legacy Sequel", "Prequel", "Reboot", "Same Role", "Sequel Recast", "Sequel Variant"}
 TRACK_COLUMNS = [f"{prefix}_{name}" for prefix, (_, extras) in TRACK_GROUPS.items()
                  for name in ["log_gross", "critic_score",
                               *(["movies_recent", "years_active"] if "activity" in extras else []),
@@ -247,7 +251,7 @@ DERIVED_COLUMNS = {
     "num_countries": "number of countries",
     "num_languages": "number of languages",
     "budget_missing": "True/False -> 1/0",
-    "is_franchise": "1 if franchise isn't empty",
+    "is_franchise": "1 if franchise_known (no hindsight)",
     "is_us": "1 if countries has United States",
     "is_uk": "1 if countries has United Kingdom",
     "has_non_english": "1 if languages has any code but en",
@@ -343,6 +347,9 @@ def load_dataset(path: Path, report: bool = False) -> pd.DataFrame:
     df[MARKET_COLUMNS] = add_market_trend(df)
     df[COMPETITION_COLUMNS] = add_competition(df)
     df[TRACK_COLUMNS] = add_track_records(df)
+    df["franchise_known"] = franchise_known(df)
+    franchise_columns = [c for c in TRACK_COLUMNS if c.startswith("franchise_") and c != "franchise_entries"]
+    df.loc[~df["franchise_known"], franchise_columns] = np.nan
 
     if report:
         heading("1. Load")
@@ -373,11 +380,16 @@ def load_dataset(path: Path, report: bool = False) -> pd.DataFrame:
               f"{TRACK_PRIOR_MOVIES} more movies. Movies with a value:")
         for prefix, (column, _) in TRACK_GROUPS.items():
             print(f"  {prefix:10} from {column:14} {int(df[f'{prefix}_log_gross'].notna().sum()):>6,}")
-        if "franchise" in TRACK_GROUPS:
-            in_franchise = df["franchise"].map(bool)
-            first = int((in_franchise & (df["franchise_entries"] == 0)).sum())
-            print(f"  {first:,} of {int(in_franchise.sum()):,} franchise movies have no earlier entry in the data "
-                  f"(a first entry, or the earlier ones came out before 2000).")
+        in_franchise = df["franchise"].map(bool)
+        first = in_franchise & (df["franchise_entries"] == 0)
+        dropped = in_franchise & ~df["franchise_known"]
+        print(f"  Franchise known before release (franchise_known): {int(df['franchise_known'].sum()):,} of "
+              f"{int(in_franchise.sum()):,} tagged movies. {int(first.sum()):,} have no earlier entry in the data; "
+              f"{int((first & ~dropped).sum()):,} of those are kept by a sequel signal (title number, sequel label, "
+              f"Spin-Off) and {int(dropped.sum()):,} are treated as originals (is_franchise 0, franchise_* blank).")
+        if dropped.any():
+            names = df.loc[dropped, ["movie_name", WEEK]].tail(12)
+            print("  Latest treated as originals: " + "; ".join(f"{n} ({w:%Y})" for n, w in names.to_numpy()))
         print("List columns read from JSON (movies with at least one item, average items per movie):")
         for name in JSON_LIST_COLUMNS:
             lengths = df[name].map(len)
@@ -411,6 +423,24 @@ def add_market_trend(df: pd.DataFrame) -> pd.DataFrame:
     market = pd.DataFrame({MARKET_COLUMNS[0]: window["total"] / window["movies"],
                            MARKET_COLUMNS[1]: window["movies"] * MARKET_WEEKS / weeks_seen})
     return market.reindex(df[WEEK]).set_axis(df.index)
+
+
+def franchise_known(df: pd.DataFrame) -> pd.Series:
+    """True when a movie's franchise tag could be known before release.
+
+    The Numbers tags an original with its franchise once a sequel is made, so a
+    tagged first entry may only be a franchise in hindsight. A tag counts when the
+    movie has an earlier entry in the data (franchise_entries > 0) or a sign of
+    being a sequel that a booker would see: a sequel number in the title
+    (SEQUEL_TITLE), a sequel label in production_detail (SEQUEL_DETAIL_LABELS),
+    or source Spin-Off. The signs cover franchises whose earlier entries came out
+    before 2000 (legacy sequels). Needs franchise_entries (add_track_records)."""
+    tagged = df["franchise"].map(bool)
+    title = df["movie_name"].astype(str).str.contains(SEQUEL_TITLE, regex=True)
+    labels = df["production_detail"].map(lambda labels: bool(set(allowed_production_details(labels))
+                                                            & SEQUEL_DETAIL_LABELS))
+    spin_off = df["source"].astype(str).eq("Spin-Off")
+    return tagged & ((df["franchise_entries"] > 0) | title | labels | spin_off)
 
 
 def add_competition(df: pd.DataFrame) -> pd.DataFrame:
@@ -711,7 +741,7 @@ def add_derived(df: pd.DataFrame) -> pd.DataFrame:
     out["release_year"] = out[WEEK].dt.year
     out["release_month"] = out[WEEK].dt.month
     out["budget_missing"] = out["budget_missing"].astype(str).str.lower().eq("true").astype(int)
-    out["is_franchise"] = out["franchise"].map(bool).astype(int)
+    out["is_franchise"] = out["franchise_known"].astype(int)  # load_dataset: tag known before release
     out["num_countries"] = out["countries"].map(len)
     out["is_us"] = out["countries"].map(lambda c: "United States" in c).astype(int)
     out["is_uk"] = out["countries"].map(lambda c: "United Kingdom" in c).astype(int)
