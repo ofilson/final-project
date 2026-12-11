@@ -48,6 +48,7 @@ RESULTS_DIR = Path(__file__).resolve().parent / "results"  # committed: the reco
 OUTPUT_DIR = Path(__file__).resolve().parent / "output"  # not committed: models and predictions
 IMPORTANCE_REPEATS = 5  # shuffles per column in describe_importances
 MIN_WEEK_MOVIES = 3  # week_ranking skips smaller weeks, as evaluate.py does (it books 2)
+GRID_VERBOSE = 0  # GridSearchCV's verbose; add_to_registry.py sets 2 to count finished fits for its progress bar
 
 
 def _tree(random_state: int, exclude=()):
@@ -85,6 +86,7 @@ def tune(model: str, grid: dict, X: pd.DataFrame, y: pd.Series, folds: list, ran
         scoring={"rmse": "neg_root_mean_squared_error", "r2": "r2"},
         refit="rmse",
         n_jobs=-1,
+        verbose=GRID_VERBOSE,
     )
     search.fit(X, y)
     return search

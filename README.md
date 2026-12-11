@@ -83,6 +83,11 @@ Notes on the steps:
   row to `modeling/results/`, which is committed.
 - **8.** Scores out-of-fold predictions on the training weekends by default (`EVALUATE_ON = "cv"`). Set
   `BOX_OFFICE_MODEL` and `CRITIC_SCORE_MODEL` to the models step 7 ran.
+- **7 + 8 in one go:** `python modeling/add_to_registry.py` runs both models (side by side) and then
+  `evaluate.py` with one settings block (`RUN_NOTE`, models, excluded columns, grids, folds), without editing
+  the scripts. It shows a progress line, saves the full output to `modeling/output/logs/`, and ends with a
+  short summary: the change against the previous registry rows, each fold's RMSE, the top importances and
+  the `WATCH_COLUMNS`. Cross-validation only; the final holdout run uses the scripts themselves.
 - `data/prep/review_data.py` checks `final_dataset.csv` for blanks by year, movie category candidates
   (re-releases, concerts, events) and budgets that may be wrong. It only looks at inputs, never outcomes.
 - `data/prep/check_budgets_wikidata.py` compares TMDB budgets of non-English films with Wikidata's
