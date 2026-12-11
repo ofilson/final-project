@@ -190,18 +190,29 @@ TRACK_PRIOR_MOVIES = 10  # an average is pulled toward the all-movie one as if i
 TRACK_RECENT_YEARS = 3  # dist_movies_recent counts the movies of this many years before
 TRACK_YEARS_CAP = 10  # dist_years_active is at most this
 CRITIC_SCORE_GAP_WEEKS = 12  # critic scores count from movies booked this many weeks earlier (settled)
-# Column prefix -> (list column, extra columns). Every group gets <prefix>_log_gross and
-# <prefix>_critic_score; "activity" adds <prefix>_movies_recent and <prefix>_years_active,
-# "entries" adds <prefix>_entries (earlier movies of the item in the data).
+# Column prefix -> (list column, extra columns, items used: None = all, n = the first n in the list).
+# Every group gets <prefix>_log_gross and <prefix>_critic_score (the mean over the movie's items);
+# "activity" adds <prefix>_movies_recent and <prefix>_years_active, "entries" adds <prefix>_entries
+# (earlier movies of the item in the data). People are TMDB ids (names can repeat); the cast list is
+# in billing order, so "lead" is the first billed and "cast" the mean over the top 5.
 TRACK_GROUPS = {
-    "dist": ("distributors", ("activity",)),
-    "franchise": ("franchise", ("entries",)),
+    "dist": ("distributors", ("activity",), None),
+    "franchise": ("franchise", ("entries",), None),
+    "lead": ("tmdb_cast_ids", (), 1),
+    "cast": ("tmdb_cast_ids", (), 5),
+    "director": ("tmdb_director_ids", (), None),
+    "writer": ("tmdb_writer_ids", (), None),
+    "producer": ("tmdb_producer_ids", (), None),
+    "composer": ("tmdb_composer_ids", (), None),
+    "cinematographer": ("tmdb_cinematographer_ids", (), None),
+    "editor": ("tmdb_editor_ids", (), None),
+    "company": ("companies", (), None),
 }
 # franchise_known: signs a tagged movie is a sequel, known before release (see franchise_known).
 # A sequel number (2-9 or II-X) at the end of the title or before a colon, or "Part"/"Chapter" + a word.
 SEQUEL_TITLE = r"(?:\b(?:[2-9]|II|III|IV|V|VI|VII|VIII|IX|X)\b\s*(?::|$))|\b(?:Part|Chapter)\s+\w+"
 SEQUEL_DETAIL_LABELS = {"Legacy Sequel", "Prequel", "Reboot", "Same Role", "Sequel Recast", "Sequel Variant"}
-TRACK_COLUMNS = [f"{prefix}_{name}" for prefix, (_, extras) in TRACK_GROUPS.items()
+TRACK_COLUMNS = [f"{prefix}_{name}" for prefix, (_, extras, _) in TRACK_GROUPS.items()
                  for name in ["log_gross", "critic_score",
                               *(["movies_recent", "years_active"] if "activity" in extras else []),
                               *(["entries"] if "entries" in extras else [])]]
@@ -243,7 +254,9 @@ CATEGORICAL_COLUMNS = [
 ]
 CALENDAR_COLUMNS = ["holiday", "school_status"]  # built from WEEK by add_derived (see calendar_columns)
 FEATURE_COLUMNS = NUMERIC_COLUMNS + BINARY_COLUMNS + CATEGORICAL_COLUMNS + list(LIST_COLUMNS)
-JSON_LIST_COLUMNS = ["franchise", "countries", "languages", *LIST_COLUMNS]
+PEOPLE_COLUMNS = ["tmdb_cast_ids", "tmdb_director_ids", "tmdb_writer_ids", "tmdb_producer_ids",
+                  "tmdb_composer_ids", "tmdb_cinematographer_ids", "tmdb_editor_ids"]  # for the track records
+JSON_LIST_COLUMNS = ["franchise", "countries", "languages", *LIST_COLUMNS, *PEOPLE_COLUMNS]
 # Columns add_derived makes or changes -> what they are built from (for describe_features).
 DERIVED_COLUMNS = {
     "release_year": f"year of {WEEK}",
@@ -277,6 +290,10 @@ DERIVED_COLUMNS = {
     "holiday": f"holiday in {WEEK}'s window (Wed before to Tue after), or none",
     "school_status": f"school break {WEEK} falls in (best guess), or in_school",
 }
+for _prefix, (_column, _, _limit) in TRACK_GROUPS.items():
+    _who = {"lead": "lead actor's", "cast": "top-5 cast's", "company": "companies'"}.get(_prefix, f"{_prefix}s'")
+    DERIVED_COLUMNS.setdefault(f"{_prefix}_log_gross", f"{_who} earlier log gross")
+    DERIVED_COLUMNS.setdefault(f"{_prefix}_critic_score", f"{_who} earlier critic score")
 UNKNOWN = "Unknown"  # make_final_dataset.py's fill for a missing category
 
 # --- Calendar (holiday, school_status) -------------------------------------------
@@ -378,8 +395,9 @@ def load_dataset(path: Path, report: bool = False) -> pd.DataFrame:
               f"from earlier weeks, critic scores {CRITIC_SCORE_GAP_WEEKS}+ weeks earlier), decayed with a "
               f"{TRACK_HALF_LIFE_YEARS}-year half-life and pulled toward the all-movie average as if it had "
               f"{TRACK_PRIOR_MOVIES} more movies. Movies with a value:")
-        for prefix, (column, _) in TRACK_GROUPS.items():
-            print(f"  {prefix:10} from {column:14} {int(df[f'{prefix}_log_gross'].notna().sum()):>6,}")
+        for prefix, (column, _, limit) in TRACK_GROUPS.items():
+            used = "" if limit is None else f" (first {limit})"
+            print(f"  {prefix:16} from {column + used:34} {int(df[f'{prefix}_log_gross'].notna().sum()):>6,}")
         in_franchise = df["franchise"].map(bool)
         first = in_franchise & (df["franchise_entries"] == 0)
         dropped = in_franchise & ~df["franchise_known"]
@@ -541,6 +559,14 @@ def track_record(df: pd.DataFrame, items: pd.Series, values: pd.Series, usable: 
     average_sum, average_n = np.zeros(len(df)), np.zeros(len(df))
     recent, years, before = np.full(len(df), np.nan), np.full(len(df), np.nan), np.full(len(df), np.nan)
     exploded = items.map(lambda names: [n for n in set(names) if n != UNKNOWN]).explode().dropna()
+    # Items with one movie have no earlier movies: the all-movie average and zero counts, done at once.
+    sizes = exploded.map(exploded.value_counts())
+    single = df.index.get_indexer(exploded.index[(sizes == 1).to_numpy()])
+    np.add.at(average_sum, single, np.nan_to_num(movie_prior[single]))
+    np.add.at(average_n, single, (~np.isnan(movie_prior[single])).astype(float))
+    for result in (recent, years, before):
+        result[single] = np.fmax(result[single], 0.0)
+    exploded = exploded[(sizes > 1).to_numpy()]
     for _, rows in exploded.groupby(exploded).groups.items():
         rows = df.index.get_indexer(rows)
         own = days[rows]
@@ -572,9 +598,10 @@ def add_track_records(df: pd.DataFrame) -> pd.DataFrame:
     score = df[TARGETS["critic_score"]].astype(float)
     reviewed = (score > 0) & ~df["still_in_release"]
     out = pd.DataFrame(index=df.index)
-    for prefix, (column, extras) in TRACK_GROUPS.items():
-        gross = track_record(df, df[column], log_gross, pd.Series(True, index=df.index), gap_weeks=1)
-        critic = track_record(df, df[column], score, reviewed, gap_weeks=CRITIC_SCORE_GAP_WEEKS)
+    for prefix, (column, extras, limit) in TRACK_GROUPS.items():
+        items = df[column] if limit is None else df[column].map(lambda names: names[:limit])
+        gross = track_record(df, items, log_gross, pd.Series(True, index=df.index), gap_weeks=1)
+        critic = track_record(df, items, score, reviewed, gap_weeks=CRITIC_SCORE_GAP_WEEKS)
         out[f"{prefix}_log_gross"], out[f"{prefix}_critic_score"] = gross["average"], critic["average"]
         if "activity" in extras:
             out[f"{prefix}_movies_recent"], out[f"{prefix}_years_active"] = gross["recent"], gross["years"]
@@ -776,9 +803,12 @@ def describe_features(train_X: pd.DataFrame, holdout_X: pd.DataFrame) -> None:
         else:
             number = {"inflation_adjusted_production_budget": ",.0f",
                       "comp_prev_top_budget": ",.0f", "comp_budget_vs_top": ".2f",
-                      "dist_log_gross": ".2f", "dist_critic_score": ".1f", "dist_years_active": ".1f",
-                      "franchise_log_gross": ".2f", "franchise_critic_score": ".1f",
+                      "dist_years_active": ".1f",
                       "market_log_gross_52w": ".2f"}.get(name, ".0f")  # no comma in years
+            if name.endswith("_log_gross"):
+                number = ".2f"
+            elif name.endswith("_critic_score"):
+                number = ".1f"
             values = f"{train_X[name].median():>13{number}} {holdout_X[name].median():>13{number}}"
             source += " (median)"
         print(f"  {name:38} {source:34} {values}")

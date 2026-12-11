@@ -36,11 +36,11 @@ from features import FEATURE_COLUMNS, dataset_path  # noqa: E402
 from training import MODELS, OUTPUT_DIR, RESULTS_DIR  # noqa: E402
 
 # --- Settings: edit these before a run ---------------------------------------
-RUN_NOTE = "gen 2: franchise track record, is_franchise without hindsight"  # what changed in this run (required), for every row this run adds to modeling/results/
+RUN_NOTE = "gen 2: crew and company track records"  # what changed in this run (required), for every row this run adds to modeling/results/
 IS_SAMPLE_RUN = False  # True: the sample data, nothing is added to modeling/results/
 BOX_OFFICE_MODEL = "hgb"  # "tree" (gen 1) or "hgb" (gen 2)
 CRITIC_SCORE_MODEL = "hgb"
-EXCLUDE_COLUMNS = ["distributors"]  # input columns (features.FEATURE_COLUMNS) left out of both models, e.g. ["release_year"]
+EXCLUDE_COLUMNS = ["distributors", "companies"]  # input columns (features.FEATURE_COLUMNS) left out of both models, e.g. ["release_year"]
 BOX_OFFICE_EXCLUDE = []  # left out of the box office model only (on top of EXCLUDE_COLUMNS)
 CRITIC_SCORE_EXCLUDE = []  # left out of the critic score model only
 # None: the script's PARAM_GRIDS for the model. Or a grid of its own, e.g.
@@ -49,12 +49,12 @@ BOX_OFFICE_GRID = None
 CRITIC_SCORE_GRID = None
 CV_SPLITS = 5  # time-ordered folds, the same for both models
 ASSUMED_BUDGETS_IN_BASELINE = False  # evaluate.py: True counts median-filled budgets as real ones
-WATCH_COLUMNS = ["franchise_log_gross", "franchise_critic_score", "franchise_entries", "is_franchise"]  # inputs to always report (importance, encoding), e.g. the ones this run adds
+WATCH_COLUMNS = [f"{p}_{s}" for p in ["lead", "cast", "director", "writer", "producer", "composer", "cinematographer", "editor", "company"] for s in ["log_gross", "critic_score"]]  # inputs to always report (importance, encoding), e.g. the ones this run adds
 PARALLEL = True  # run the two models at the same time (each still uses every core for its grid search)
 TOP_IMPORTANCES = 8  # permutation importances in the summary, per model
 # The registry run the summary compares with (its RUN_NOTE, the latest row with that note and the same
 # models). None: the latest earlier row with the same models.
-COMPARE_TO = "gen 2: franchise track record"
+COMPARE_TO = "gen 2: franchise track record, is_franchise without hindsight"
 # ------------------------------------------------------------------------------
 
 SETTING_NAMES = ["RUN_NOTE", "IS_SAMPLE_RUN", "BOX_OFFICE_MODEL", "CRITIC_SCORE_MODEL", "EXCLUDE_COLUMNS",
@@ -290,7 +290,14 @@ def model_summary(job: Job, new, old) -> list[str]:
         lines.append("  top importances: " + ", ".join(f"{name} {mean:+.3f}" for name, mean, _ in
                                                        ranked[:TOP_IMPORTANCES]))
         names = [name for name, _, _ in ranked]
-        for column in WATCH_COLUMNS:
+        if len(WATCH_COLUMNS) > 4:  # many: one compact line, "column +mean (rank)"
+            found = [(names.index(c), c) for c in WATCH_COLUMNS if c in names]
+            lines.append(f"  watch (of {len(names)}): " + ", ".join(
+                f"{c} {ranked[r][1]:+.3f} (#{r + 1})" for r, c in sorted(found)))
+            missing = [c for c in WATCH_COLUMNS if c not in names]
+            if missing:
+                lines.append(f"  watch, not in the importances (excluded?): {', '.join(missing)}")
+        for column in (WATCH_COLUMNS if len(WATCH_COLUMNS) <= 4 else []):
             if column in names:
                 _, mean, std = ranked[names.index(column)]
                 lines.append(f"  watch {column}: {mean:+.4f} ± {std:.4f} (rank {names.index(column) + 1} of "
