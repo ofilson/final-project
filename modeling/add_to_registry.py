@@ -17,11 +17,17 @@ Cross-validation only: the holdout (SCORE_HOLDOUT, EVALUATE_ON = "holdout") is
 for the final run of mk2, done with the scripts themselves
 (.kiro/steering/holdout.md).
 
+RUNS queues several runs (each changes a few settings), one after another, and
+prints all their summaries together at the end; their logs go to
+modeling/output/logs/run<n>/.
+
 Usage (from the repo root), after adjusting the settings below:
     python modeling/add_to_registry.py
 """
 
+import contextlib
 import importlib
+import io
 import json
 import os
 import re
@@ -65,6 +71,16 @@ BOTTOM_IMPORTANCES = 20  # the lowest ones too (drop candidates), per model
 # The registry run the summary compares with (its RUN_NOTE, the latest row with that note and the same
 # models). None: the latest earlier row with the same models.
 COMPARE_TO = "gen 2: crew and company track records"
+# Several runs in one go: each dict changes some of the settings above for one run (the others stay as set),
+# run in order, with every summary printed together at the end. [] = one run with the settings above.
+# A COMPARE_TO may name an earlier run's RUN_NOTE in this list.
+REFERENCE_NOTE = "simplify: reference (pinned grid, all-fold importances, re-releases out of critic target)"
+RUNS = [
+    {"RUN_NOTE": REFERENCE_NOTE},
+    *[{"RUN_NOTE": f"training data: half-life {years}y", "COMPARE_TO": REFERENCE_NOTE,
+       "BOX_OFFICE_WEIGHTS": {"half_life_years": years, "covid_weight": 1.0},
+       "CRITIC_SCORE_WEIGHTS": {"half_life_years": years, "covid_weight": 1.0}} for years in [16, 8, 4]],
+]
 # ------------------------------------------------------------------------------
 
 SETTING_NAMES = ["RUN_NOTE", "IS_SAMPLE_RUN", "BOX_OFFICE_MODEL", "CRITIC_SCORE_MODEL", "EXCLUDE_COLUMNS",
@@ -79,13 +95,23 @@ if SNAPSHOT_ENV in os.environ:
 
 REPO_DIR = Path(__file__).resolve().parent.parent
 LOG_DIR = OUTPUT_DIR / "logs"
+RUN_LOG_DIR = LOG_DIR  # this run's logs: LOG_DIR, or LOG_DIR/run<n> when RUNS has several
 MODEL_JOBS = ["box_office", "critic_score"]
 LABELS = {"box_office": "box office", "critic_score": "critic score", "evaluate": "evaluate"}
-SETTINGS = {
-    "box_office": (BOX_OFFICE_MODEL, EXCLUDE_COLUMNS + BOX_OFFICE_EXCLUDE, BOX_OFFICE_GRID),
-    "critic_score": (CRITIC_SCORE_MODEL, EXCLUDE_COLUMNS + CRITIC_SCORE_EXCLUDE, CRITIC_SCORE_GRID),
-}
-WEIGHTS = {"box_office": BOX_OFFICE_WEIGHTS, "critic_score": CRITIC_SCORE_WEIGHTS}
+SETTINGS, WEIGHTS = {}, {}
+
+
+def apply_settings(changes: dict) -> None:
+    """Set the settings in changes (one entry of RUNS) and rebuild SETTINGS and WEIGHTS from them."""
+    globals().update(changes)
+    SETTINGS.update({
+        "box_office": (BOX_OFFICE_MODEL, EXCLUDE_COLUMNS + BOX_OFFICE_EXCLUDE, BOX_OFFICE_GRID),
+        "critic_score": (CRITIC_SCORE_MODEL, EXCLUDE_COLUMNS + CRITIC_SCORE_EXCLUDE, CRITIC_SCORE_GRID),
+    })
+    WEIGHTS.update({"box_office": BOX_OFFICE_WEIGHTS, "critic_score": CRITIC_SCORE_WEIGHTS})
+
+
+apply_settings({})
 FIT_DONE = re.compile(r"\[CV[^\]]*\] END")
 FIT_TOTAL = re.compile(r"totalling (\d+) fits")
 HEADING = re.compile(r"^=== (\d+)\. ([^=]+?) =", re.M)
@@ -124,11 +150,11 @@ def run_worker(job: str) -> int:
 # ---------------------------------------------------------------------------
 class Job:
     def __init__(self, name: str):
-        self.name, self.log = name, LOG_DIR / f"{name}.log"
+        self.name, self.log = name, RUN_LOG_DIR / f"{name}.log"
         self.process, self.started, self.finished = None, None, None
 
     def start(self) -> None:
-        LOG_DIR.mkdir(parents=True, exist_ok=True)
+        self.log.parent.mkdir(parents=True, exist_ok=True)
         env = {**os.environ, "PYTHONUNBUFFERED": "1",  # the grid search's workers write their lines at once
                SNAPSHOT_ENV: json.dumps({name: globals()[name] for name in SETTING_NAMES})}
         with open(self.log, "w", encoding="utf-8") as out:
@@ -382,12 +408,14 @@ def summary(jobs: dict[str, Job], rows_before: dict[str, int]) -> None:
         if job.code not in (0, None):
             print(f"\n{LABELS[job.name]} failed; the end of its log:")
             print("\n".join(job.text().splitlines()[-25:]))
-    print(f"Full logs: {LOG_DIR}")
+    print(f"Full logs: {RUN_LOG_DIR}")
     if not IS_SAMPLE_RUN:
         print("Commit modeling/results/cv_scores.csv and weekly_picks.csv to keep this run on record.")
 
 
-def check_settings() -> None:
+def check_settings(later_notes: set[str] = frozenset()) -> list[str]:
+    """Problems with the current settings. later_notes: RUN_NOTEs that earlier entries of RUNS will add,
+    so a COMPARE_TO may name them."""
     problems = []
     if not RUN_NOTE.strip() and not IS_SAMPLE_RUN:
         problems.append("RUN_NOTE is empty")
@@ -407,26 +435,70 @@ def check_settings() -> None:
         problems.append(f"WATCH_COLUMNS has unknown column(s) {', '.join(unknown)}")
     if COMPARE_TO is not None and not IS_SAMPLE_RUN:
         notes = set(registry("cv_scores.csv").get("note", pd.Series(dtype=str)))
-        if COMPARE_TO not in notes:
+        if COMPARE_TO not in notes | set(later_notes):
             problems.append(f"COMPARE_TO {COMPARE_TO!r} isn't a RUN_NOTE in cv_scores.csv")
     if not dataset_path(IS_SAMPLE_RUN).exists():
         problems.append(f"{dataset_path(IS_SAMPLE_RUN)} not found")
+    return problems
+
+
+def check_runs(base: dict) -> None:
+    """Check every entry of RUNS (or the settings as they are) before anything runs."""
+    problems, notes = [], set()
+    for number, changes in enumerate(RUNS or [{}], start=1):
+        unknown = [name for name in changes if name not in SETTING_NAMES]
+        if unknown:
+            problems.append(f"run {number} sets unknown setting(s) {', '.join(unknown)}")
+            continue
+        apply_settings({**base, **changes})
+        problems += [f"run {number}: {problem}" if RUNS else problem for problem in check_settings(notes)]
+        notes.add(RUN_NOTE)
+    run_notes = [changes["RUN_NOTE"] for changes in RUNS if "RUN_NOTE" in changes]
+    if len(run_notes) < len(RUNS) or len(set(run_notes)) < len(run_notes):
+        problems.append("every RUNS entry needs a RUN_NOTE of its own")
     if problems:
         raise SystemExit("Settings: " + "; ".join(problems) + f". Input columns: {', '.join(FEATURE_COLUMNS)}")
 
 
 def main() -> int:
-    check_settings()
+    global RUN_LOG_DIR
+    base = {name: globals()[name] for name in SETTING_NAMES}
+    check_runs(base)
+    runs = RUNS or [{}]
+    summaries, code = [], 0
+    for number, changes in enumerate(runs, start=1):
+        apply_settings({**base, **changes})
+        RUN_LOG_DIR = LOG_DIR / f"run{number}" if len(runs) > 1 else LOG_DIR
+        if len(runs) > 1:
+            print(f"\n##### Run {number} of {len(runs)} " + "#" * 50)
+        code = run_one()
+        summaries.append(LAST_SUMMARY[0])
+        if code != 0:
+            print(f"Run {number} failed; the runs after it were not started.")
+            break
+    if len(runs) > 1:
+        print("\n".join(summaries))
+    return code
+
+
+LAST_SUMMARY = [""]  # run_one's summary, printed again at the end of several runs
+
+
+def run_one() -> int:
     print(f'Registry run "{RUN_NOTE}"' + (" on the sample data" if IS_SAMPLE_RUN else ""))
     for name in MODEL_JOBS:
         model, exclude, grid = SETTINGS[name]
         print(f"  {LABELS[name]:13} {model}, weights: {describe_weights(WEIGHTS[name])}, "
               f"excluded: {', '.join(exclude) or 'none'}"
               + (f", grid {grid}" if grid is not None else ", the script's grid"))
-    print(f"  then evaluate.py on the cross-validation weeks. Logs: {LOG_DIR}")
+    print(f"  then evaluate.py on the cross-validation weeks. Logs: {RUN_LOG_DIR}")
     rows_before = {name: len(registry(name)) for name in ("cv_scores.csv", "weekly_picks.csv")}
     jobs = run_all()
-    summary(jobs, rows_before)
+    text = io.StringIO()
+    with contextlib.redirect_stdout(text):
+        summary(jobs, rows_before)
+    LAST_SUMMARY[0] = text.getvalue()
+    print(LAST_SUMMARY[0], end="")
     return 0 if all(job.code == 0 for job in jobs.values()) else 1
 
 

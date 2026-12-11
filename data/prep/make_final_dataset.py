@@ -58,6 +58,9 @@ What changes (columns not listed are kept as they are, in the same order):
                  other movies' ranks. Movies still in release are the
                  exception: their scores may still arrive, so they keep the
                  average of what they have, or stay blank if they have none.
+                 Re-releases (is_re_release) also get UNREVIEWED_SCORE and
+                 are left out of the ranks: their reviews are the original
+                 film's, and the critic pick is for a new film.
     Categories   is_re_release, is_performance, is_event and is_anime (at the
                  end): see data/prep/categories.py. category_overrides.csv
                  corrects single movies.
@@ -298,18 +301,20 @@ def filled_genre(df: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
     return genre.astype("string"), source
 
 
-def critical_score(df: pd.DataFrame, settled: pd.Series) -> tuple[pd.Series, pd.Series, pd.Series]:
-    """(critical_score, critical_score_count, which movies got UNREVIEWED_SCORE). See "Critics"
-    in the module docstring: each score is ranked among the settled movies critics reviewed
-    (a Metascore or a Rotten Tomatoes score) that have it; a settled movie critics didn't
-    review gets UNREVIEWED_SCORE; a movie still in release keeps the average of what it has
-    (blank if nothing)."""
+def critical_score(df: pd.DataFrame, settled: pd.Series,
+                   re_release: pd.Series) -> tuple[pd.Series, pd.Series, pd.Series, pd.Series]:
+    """(critical_score, critical_score_count, which movies got UNREVIEWED_SCORE for having no
+    review, which re-releases got it). See "Critics" in the module docstring: each score is
+    ranked among the settled movies critics reviewed (a Metascore or a Rotten Tomatoes score)
+    that have it, re-releases left out; a settled movie critics didn't review gets
+    UNREVIEWED_SCORE, and so does every re-release (its reviews are the original film's); a
+    movie still in release keeps the average of what it has (blank if nothing)."""
     scores = df[CRITIC_SCORES].apply(pd.to_numeric, errors="coerce")
     reviewed = scores[CRITIC_REVIEW_SCORES].notna().any(axis=1)
-    ranks = scores.apply(lambda column: percentile_rank(column, settled & reviewed))
-    unreviewed = settled & ~reviewed
-    score = ranks.mean(axis=1).round(1).mask(unreviewed, UNREVIEWED_SCORE)
-    return score, scores.notna().sum(axis=1).astype("Int64"), unreviewed
+    ranks = scores.apply(lambda column: percentile_rank(column, settled & reviewed & ~re_release))
+    unreviewed = settled & ~reviewed & ~re_release
+    score = ranks.mean(axis=1).round(1).mask(unreviewed | re_release, UNREVIEWED_SCORE)
+    return score, scores.notna().sum(axis=1).astype("Int64"), unreviewed, re_release
 
 
 def percentile_rank(values: pd.Series, reference: pd.Series) -> pd.Series:
@@ -488,8 +493,9 @@ def fill(df: pd.DataFrame, flags: pd.DataFrame) -> tuple[pd.DataFrame, dict[str,
     language = df["tmdb_original_language"].fillna(first_language).fillna(DEFAULT_LANGUAGE)
     filled["tmdb_original_language"] = int(df["tmdb_original_language"].isna().sum())
 
-    score, score_count, unreviewed = critical_score(df, settled)
+    score, score_count, unreviewed, re_release = critical_score(df, settled, flags["is_re_release"].astype(bool))
     filled[f"critical_score {UNREVIEWED_SCORE:g} (no Metascore or Rotten Tomatoes)"] = int(unreviewed.sum())
+    filled[f"critical_score {UNREVIEWED_SCORE:g} (re-release)"] = int(re_release.sum())
     filled["critical_score blank (in release, no score yet)"] = int(score.isna().sum())
 
     aliases = load_distributor_aliases()

@@ -103,8 +103,15 @@ the scores stay unweighted, and the registry logs them (`sample_weights`).
   fold trains on 2020-2021 (the latest fold trains to 2019-09 and scores 2019-09 to 2023-12), so CV can't measure this
   setting or a COVID flag; only the final model's refit sees those years. Needs its own check (e.g. one extra fold that
   trains to 2021-12 and scores 2022-2023) or a decision on principle.
+  Skipped for now.
 - **Weight recent years more** (`sample_weight`). `half_life_years`, counted back from each fit's latest movie, weights
-  scaled to mean 1 so `l2_regularization` keeps its strength.
+  scaled to mean 1 so `l2_regularization` keeps its strength. Runs queued in `add_to_registry.py`'s `RUNS`: the
+  reference (no weights), then half-lives of 16, 8 and 4 years for both models; each model keeps its own best.
+- **Re-releases out of the critic score target (done in code, needs `make_final_dataset.py` rerun):** a re-release's
+  reviews are the original film's, so it now gets `critical_score` 0 like an unreviewed movie (it can't be the week's
+  critic top) and is left out of the percentile ranks. Metascore or Rotten Tomatoes was already required (unreviewed
+  movies get 0). About 6 training movies, so the effect should be small; track records that use critic scores change
+  slightly too.
 - **Critic score target:** the holdout median is higher than training (56.7 vs 49.2). Check drift by year and source, and the fan-driven releases (concerts, anime) with only IMDb scores. Options: rank scores within release year, require Metascore or Rotten Tomatoes, weight by `critical_score_count`, adjust IMDb by film age. Leave re-releases out of the target.
 
 ## Holdout

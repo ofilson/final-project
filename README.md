@@ -76,7 +76,8 @@ Notes on the steps:
 - **5.** Lists the movies step 4 flagged as possible wrong matches. Fill in the fixes, rerun this
   script, then rerun step 4.
 - **6.** Drops movies without a booking weekend gross, pending movies and re-entries, and fills blanks. Movies
-  with no Metascore and no Rotten Tomatoes score (not reviewed by critics) are kept with `critical_score` 0. Distributors become a list (`distributors`); `data/prep/distributor_aliases.csv` merges renamed ones and
+  with no Metascore and no Rotten Tomatoes score (not reviewed by critics) are kept with `critical_score` 0, and so
+  are re-releases (their reviews are the original film's). Distributors become a list (`distributors`); `data/prep/distributor_aliases.csv` merges renamed ones and
   splits co-releases.
 - **7.** `MODEL` picks `"hgb"` (gradient boosting, gen 2) or `"tree"` (the gen 1 decision tree). The box
   office model predicts the booking weekend gross (the first weekend with 200+ theaters, see step 2c). Set `RUN_NOTE` to say what changed; each real-data run adds a
@@ -86,8 +87,9 @@ Notes on the steps:
 - **7 + 8 in one go:** `python modeling/add_to_registry.py` runs both models (side by side) and then
   `evaluate.py` with one settings block (`RUN_NOTE`, models, excluded columns, grids, folds), without editing
   the scripts. It shows a progress line, saves the full output to `modeling/output/logs/`, and ends with a
-  short summary: the change against the previous registry rows, each fold's RMSE, the top importances and
-  the `WATCH_COLUMNS`. Cross-validation only; the final holdout run uses the scripts themselves.
+  short summary: the change against the previous registry rows, each fold's RMSE, the top and lowest
+  importances and the `WATCH_COLUMNS`. `RUNS` queues several runs with all summaries printed at the end.
+  Cross-validation only; the final holdout run uses the scripts themselves.
 - `data/prep/review_data.py` checks `final_dataset.csv` for blanks by year, movie category candidates
   (re-releases, concerts, events) and budgets that may be wrong. It only looks at inputs, never outcomes.
 - `data/prep/check_budgets_wikidata.py` compares TMDB budgets of non-English films with Wikidata's
