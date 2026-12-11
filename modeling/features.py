@@ -188,6 +188,9 @@ TARGETS = {
     "legs": "legs",
     "critic_score": "critical_score",
 }
+# False: add_competition treats median-filled budgets (budget_missing) as unknown (blank rank and ratio).
+# True: it uses them as filled, so the competition columns carry no sign of a missing budget.
+COMPETITION_FILLED_BUDGETS = False
 MARKET_WEEKS = 52  # weeks before a movie's WEEK that the market trend columns average over
 MARKET_COLUMNS = ["market_log_gross_52w", "market_releases_52w"]  # built by add_market_trend in load_dataset
 # Track records (add_track_records in load_dataset, see track_record): the distributors' earlier movies.
@@ -397,7 +400,9 @@ def load_dataset(path: Path, report: bool = False) -> pd.DataFrame:
         known = df[COMPETITION_COLUMNS[4]].notna()
         print(f"Competition ({len(COMPETITION_COLUMNS)} comp_* columns): from the other movies booked in the same "
               f"week and the weeks either side, budgets, genre and rating only. {int(known.sum()):,} movies have a "
-              f"known budget to rank; the first week has no week before, the last no week after (blank).")
+              f"budget to rank (median-filled ones "
+              f"{'included' if COMPETITION_FILLED_BUDGETS else 'left out'}, COMPETITION_FILLED_BUDGETS); the first "
+              f"week has no week before, the last no week after (blank).")
         print(f"Track records ({', '.join(TRACK_GROUPS)}): each item's earlier movies only (booking gross "
               f"from earlier weeks, critic scores {CRITIC_SCORE_GAP_WEEKS}+ weeks earlier), decayed with a "
               f"{TRACK_HALF_LIFE_YEARS}-year half-life and pulled toward the all-movie average as if it had "
@@ -481,14 +486,17 @@ def add_competition(df: pd.DataFrame) -> pd.DataFrame:
     split, like the market trend, so a movie's values don't depend on the split.
 
     Budgets filled with a median (budget_missing) count as unknown: they aren't
-    ranked or compared, and a movie with one gets blank rank and ratio.
+    ranked or compared, and a movie with one gets blank rank and ratio. With
+    COMPETITION_FILLED_BUDGETS they are used as filled instead.
     Unknown genre or rating gives a blank same-genre or same-rating count.
     The week before the data's first week and the week after its last are
     blank (not 0), since they weren't collected."""
     week = df[WEEK]
     first, last = week.min(), week.max()
     assumed = df["budget_missing"].astype(str).str.lower().eq("true")
-    budget = df[BUDGET].astype(float).mask(assumed)
+    budget = df[BUDGET].astype(float)
+    if not COMPETITION_FILLED_BUDGETS:
+        budget = budget.mask(assumed)
     per_week = week.value_counts()
     top_budget = budget.groupby(week).max()
 

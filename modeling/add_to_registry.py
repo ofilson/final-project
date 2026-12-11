@@ -50,13 +50,14 @@ WEAK_COMPETITION = ["comp_releases_prev", "comp_releases_week", "comp_releases_n
                     "comp_budget_rank", "comp_same_genre", "comp_same_rating"]  # all comp_* but comp_budget_vs_top
 CREW = ["lead", "cast", "director", "writer", "producer", "composer", "cinematographer", "editor"]
 CREW_CRITIC_SCORES = [f"{p}_critic_score" for p in CREW]
-RUN_NOTE = "subgenre: dropped (both models)"  # what changed in this run (required), for every row this run adds to modeling/results/
+RUN_NOTE = "budget: no budget_missing flag, filled budgets (comp_* still leave them out)"  # what changed in this run (required), for every row this run adds to modeling/results/
 IS_SAMPLE_RUN = False  # True: the sample data, nothing is added to modeling/results/
 BOX_OFFICE_MODEL = "hgb"  # "tree" (gen 1) or "hgb" (gen 2)
 CRITIC_SCORE_MODEL = "hgb"
 # Input columns (features.FEATURE_COLUMNS) left out of both models: the multi-hots replaced by track records,
-# then the simplification step's drops (rounds 1-3). Box office keeps the top-5 cast, critic score the top 3.
-EXCLUDE_COLUMNS = ["distributors", "companies", *FLAGS, *MARKET, "cast3_critic_score"]
+# then the simplification step's drops (rounds 1-3), and subgenre (its blanks mark films that did badly, see
+# modeling/check_blanks.py). Box office keeps the top-5 cast, critic score the top 3.
+EXCLUDE_COLUMNS = ["distributors", "companies", *FLAGS, *MARKET, "cast3_critic_score", "subgenre"]
 # left out of the box office model only (on top of EXCLUDE_COLUMNS)
 BOX_OFFICE_EXCLUDE = ["social_setting", "geographical_setting", "time_period_setting",
                       "comp_releases_prev", "comp_releases_week", "comp_releases_next", "comp_same_genre",
@@ -74,8 +75,11 @@ PINNED_BOX_OFFICE_GRID = {"model__learning_rate": [0.01], "model__max_iter": [10
                           "model__min_samples_leaf": [40], "model__l2_regularization": [1.0]}
 PINNED_CRITIC_SCORE_GRID = {"model__learning_rate": [0.03], "model__max_iter": [400], "model__max_leaf_nodes": [15],
                             "model__min_samples_leaf": [80], "model__l2_regularization": [0.0]}
-BOX_OFFICE_GRID = None
-CRITIC_SCORE_GRID = None
+# Pinned until the grids are widened again (after the budget question).
+BOX_OFFICE_GRID = PINNED_BOX_OFFICE_GRID
+CRITIC_SCORE_GRID = PINNED_CRITIC_SCORE_GRID
+# features.COMPETITION_FILLED_BUDGETS for both models: True = the comp_* columns use median-filled budgets as is.
+COMPETITION_FILLED_BUDGETS = False
 # Fit weights (training.sample_weights), per model: half_life_years None = off, or e.g. 8 (a movie 8 years
 # older than the fit's latest counts half); covid_weight scales 2020-2021 (1.0 = off). Scores stay unweighted.
 BOX_OFFICE_WEIGHTS = {"half_life_years": 8, "covid_weight": 1.0}  # chosen in "training data: half-life 8y"
@@ -88,21 +92,25 @@ TOP_IMPORTANCES = 8  # permutation importances in the summary, per model
 BOTTOM_IMPORTANCES = 20  # the lowest ones too (drop candidates), per model
 # The registry run the summary compares with (its RUN_NOTE, the latest row with that note and the same
 # models). None: the latest earlier row with the same models.
-COMPARE_TO = "grid: widened hgb grids (final inputs)"
+COMPARE_TO = "subgenre: dropped (both models)"
 # Several runs in one go: each dict changes some of the settings above for one run (the others stay as set),
 # run in order, with every summary printed together at the end. [] = one run with the settings above.
 # A COMPARE_TO may name an earlier run's RUN_NOTE in this list.
-# Subgenre check: both models without subgenre, with the grid run's best settings pinned (so the grid run is
-# the reference: the same settings give the same scores). See modeling/check_subgenre.py.
+# Budget check, against "subgenre: dropped (both models)" (the same settings, already in the registry). Both
+# runs leave out budget_missing, so the model gets the median-filled budget as if it were real (without the
+# flag, the budget isn't blanked). Run 2 also lets the comp_* columns use the filled budgets, so no input shows
+# which budgets were filled.
 RUNS = [
-    {"RUN_NOTE": RUN_NOTE, "BOX_OFFICE_GRID": PINNED_BOX_OFFICE_GRID, "CRITIC_SCORE_GRID": PINNED_CRITIC_SCORE_GRID,
-     "EXCLUDE_COLUMNS": EXCLUDE_COLUMNS + ["subgenre"]},
+    {"RUN_NOTE": RUN_NOTE, "EXCLUDE_COLUMNS": EXCLUDE_COLUMNS + ["budget_missing"]},
+    {"RUN_NOTE": "budget: no budget_missing flag, filled budgets everywhere (comp_* too)",
+     "EXCLUDE_COLUMNS": EXCLUDE_COLUMNS + ["budget_missing"], "COMPETITION_FILLED_BUDGETS": True},
 ]
 # ------------------------------------------------------------------------------
 
 SETTING_NAMES = ["RUN_NOTE", "IS_SAMPLE_RUN", "BOX_OFFICE_MODEL", "CRITIC_SCORE_MODEL", "EXCLUDE_COLUMNS",
                  "BOX_OFFICE_EXCLUDE", "CRITIC_SCORE_EXCLUDE", "BOX_OFFICE_GRID", "CRITIC_SCORE_GRID",
-                 "BOX_OFFICE_WEIGHTS", "CRITIC_SCORE_WEIGHTS", "CV_SPLITS", "ASSUMED_BUDGETS_IN_BASELINE",
+                 "BOX_OFFICE_WEIGHTS", "CRITIC_SCORE_WEIGHTS", "COMPETITION_FILLED_BUDGETS", "CV_SPLITS",
+                 "ASSUMED_BUDGETS_IN_BASELINE",
                  "WATCH_COLUMNS", "PARALLEL", "TOP_IMPORTANCES", "BOTTOM_IMPORTANCES", "COMPARE_TO"]
 SNAPSHOT_ENV = "ADD_TO_REGISTRY_SETTINGS"
 # A worker uses the settings main() read at launch (passed as JSON), not the file as it is when the worker
@@ -138,7 +146,9 @@ HEADING = re.compile(r"^=== (\d+)\. ([^=]+?) =", re.M)
 # Worker: one script in its own process, with this file's settings
 # ---------------------------------------------------------------------------
 def run_worker(job: str) -> int:
+    import features
     import training
+    features.COMPETITION_FILLED_BUDGETS = COMPETITION_FILLED_BUDGETS
     training.GRID_VERBOSE = 2  # one "[CV] END" line per finished fit, counted by the progress line
     if job == "evaluate":
         script = importlib.import_module("evaluate")

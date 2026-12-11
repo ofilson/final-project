@@ -50,7 +50,7 @@ DATASET_PATH = dataset_path(IS_SAMPLE_RUN)
 MODEL = "hgb"  # "tree" (gen 1) or "hgb" (gen 2)
 # Input columns (features.FEATURE_COLUMNS) to leave out: the multi-hots replaced by track records, then the
 # simplification step's drops (FUTURE_ENHANCEMENTS.md).
-EXCLUDE_COLUMNS = ["distributors", "companies", "is_re_release", "is_performance", "is_event", "is_anime",
+EXCLUDE_COLUMNS = ["distributors", "companies", "subgenre", "is_re_release", "is_performance", "is_event", "is_anime",
                    "market_log_gross_52w", "market_releases_52w", "cast_log_gross", "cast3_critic_score",  # uses the top-3 cast
                    "comp_releases_prev", "comp_releases_week", "comp_releases_next", "comp_prev_top_budget",
                    "comp_budget_rank", "comp_same_genre", "comp_same_rating",

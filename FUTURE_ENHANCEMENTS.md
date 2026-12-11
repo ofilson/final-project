@@ -156,11 +156,22 @@ Compare each on CV only, one change at a time, and keep the two models' input li
   0.03, 400, 15, 80, L2 0.0; weekly points 1,215 -> 1,224 (gap +0.265 [0.214, 0.319]). Several bests are on the new
   grid's edges again (box office learning rate and minimum leaf; critic iterations, leaves and minimum leaf), so
   one more widening is due once the subgenre question is settled.
-- **Subgenre check (in progress):** `modeling/check_subgenre.py` (training outcomes only) shows the Unknown share
-  by year, what else is blank or different for those movies, how their gross compares within the same year and
-  known-budget band, and how much of the within-year variance the Unknown flag explains next to the subgenres
-  themselves. The runner drops `subgenre` from both models with the grid run's best settings pinned (so the grid
-  run is the reference).
+- **Subgenre (done, dropped from both models):** the blank is hindsight. Unknown-subgenre movies grossed 0.02x
+  known ones of the same year, and still 0.14x within the same year and known-budget band (0.04-0.07x in the top
+  two bands). The flag alone explains 49% of within-year log gross variance (budget bands 57%, genre 27%, the
+  known subgenres 24% of theirs). Blanks fade from 30-40% in the early 2000s to 7-11% in 2021-2023 and 0.9% in 2026,
+  so the holdout would have few. Dropping it: box office CV RMSE 1.0659 -> 1.2028 (latest fold 1.1141 -> 1.2040),
+  the honest level, with `dist_log_gross` and the budget now the top inputs; critic 21.736 -> 21.817 (22.694 ->
+  22.802); weekly points 1,224 -> 1,213 and box office top1 0.684 -> 0.680, so the leak inflated RMSE but hardly
+  helped the picks (blank-subgenre films are never a week's top). The box office choices made earlier in this step
+  (half-life, drops) were judged with the leak in; the picks never moved, so they stand.
+- **Blank inputs check (`modeling/check_blanks.py`, was `check_subgenre.py`):** the same checks for each blank in
+  `BLANKS`: subgenre, median-filled budget (`budget_missing`), Unknown-only distributor, and Unknown source,
+  production method or creative type. Training outcomes only.
+- **Budget without the flag (queued):** against `subgenre: dropped (both models)`, both models leave out
+  `budget_missing`, so they get the median-filled budget (year + genre + kind) as if it were real; run 2 also sets
+  `features.COMPETITION_FILLED_BUDGETS` so the `comp_*` columns rank filled budgets too, leaving no input that
+  shows a budget was filled. Grids stay pinned to the grid run's best until this is settled, then widen again.
 - **Drop what has no effect.** Step 3's importance lists (last fold only, so noisy) had these at or below 0: for box office `is_uk`, `is_performance`, `is_anime`, `genres`, `social_setting`, `geographical_setting`, `companies` and `source`; for critic score `is_franchise`, `is_event`, `is_anime`, `social_setting`, `geographical_setting`, `time_period_setting`, `num_languages` and `source`. `opened_limited` barely helps box office (+0.015 ± 0.011) but is the third input for critic score.
 - **Combine the rare category flags (done, dropped instead).** `is_re_release` (about 6 training movies), `is_event` (about 23) and `is_performance` (about 41) are fewer than the minimum leaf size (40), so a tree can never split on them. The combined `is_special_release` flag scored 0 in every fold too (round 1), so it was removed from `features.py` and all four flags are left out. The flags stay in the data for the budget rules and the critic score target.
 - **Gen 2 follow-ups.** Candidates from the gen 2 runs (importances are the latest fold only, so noisy):
