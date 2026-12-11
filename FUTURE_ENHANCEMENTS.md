@@ -86,6 +86,31 @@ Compare each on CV only, one change at a time, and keep the two models' input li
   `*_critic_score`, `lead`/`writer`/`composer_log_gross`, `dist_years_active`; critic score: the crew
   `*_critic_score` columns, which is also the fold spread check below); `market_*`; `school_status` vs `holiday`.
   Not candidates: `budget_missing` (it marks the median-filled budgets that `hgb` blanks).
+- **Round 1 results** (each against the reference: box office 1.0800, latest fold 1.1325; critic 22.477, latest fold
+  23.297; weekly points 1,222, gap +0.263 [0.212, 0.314]). Latest fold limit: about twice the mean limit (0.006 box
+  office, 0.1 critic score).
+
+  | Group dropped | Box office CV (latest fold) | Critic CV (latest fold) | Points | Verdict |
+  |---|---|---|---|---|
+  | 4 flags (`is_special_release` in) | 1.0800 (1.1325) | 22.477 (23.297) | 1,222 | drop all 5 flags, both |
+  | unused columns | 1.0828 (1.1474) | 22.701 (23.652) | 1,245 | fails both: split |
+  | weak `comp_*` | 1.0843 (1.1471) | **22.457 (23.352)** | 1,235 | box office keeps; critic drops |
+  | weak track records | 1.0938 (1.1849) | **21.832 (22.841)** | 1,218 | box office keeps; critic drops |
+  | `market_*` | **1.0729 (1.1180)** | **22.381 (22.967)** | 1,221 | drop, both |
+  | `school_status` | 1.0818 (1.1443) | **22.444 (23.194)** | 1,228 | box office keeps; critic drops |
+  | `holiday` | 1.0825 (1.1482) | 22.473 (23.166) | 1,222 | box office keeps; critic: see round 2 |
+
+  - **Permutation importance is a poor guide to what can be dropped here.** Columns at or near 0 in every fold
+    (box office crew critic scores, the unused group) still raised RMSE when dropped: the model trains differently
+    without them, and correlated columns share their effect. `release_year` scores exactly 0 by design: every
+    scoring year is later than every training year, so all scoring movies fall on the same side of any year split
+    and shuffling them changes nothing. Only drop runs can judge it.
+  - **Critic fold spread solved:** without the crew `*_critic_score` columns, critic CV RMSE 22.48 -> 21.83 and fold
+    std 1.23 -> 0.63 (fold 3 23.82 -> 21.46, fold 4 23.13 -> 22.19; fold 2 20.46 -> 21.02). Week spearman fell
+    0.577 -> 0.563, but top1 (what the pick uses) is flat (0.543 -> 0.540), so they are dropped.
+  - **Market trend:** confirms what its gen 2 run showed (RMSE worse when it came in); both models are better
+    without it.
+  - Weekly points stay inside the reference's gap interval in every run (the unused run's 1,245 included).
 - **Drop what has no effect.** Step 3's importance lists (last fold only, so noisy) had these at or below 0: for box office `is_uk`, `is_performance`, `is_anime`, `genres`, `social_setting`, `geographical_setting`, `companies` and `source`; for critic score `is_franchise`, `is_event`, `is_anime`, `social_setting`, `geographical_setting`, `time_period_setting`, `num_languages` and `source`. `opened_limited` barely helps box office (+0.015 ± 0.011) but is the third input for critic score.
 - **Combine the rare category flags.** `is_re_release` (about 6 training movies), `is_event` (about 23) and `is_performance` (about 41) are fewer than the minimum leaf size (40), so a tree can never split on them. One `is_special_release` flag (any of the three, about 70 movies) could be used.
 - **Gen 2 follow-ups.** Candidates from the gen 2 runs (importances are the latest fold only, so noisy):
