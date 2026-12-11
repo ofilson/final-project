@@ -51,7 +51,7 @@ MODEL = "hgb"  # "tree" (gen 1) or "hgb" (gen 2)
 # Input columns (features.FEATURE_COLUMNS) to leave out: the multi-hots replaced by track records, then the
 # simplification step's drops (FUTURE_ENHANCEMENTS.md).
 EXCLUDE_COLUMNS = ["distributors", "companies", "is_re_release", "is_performance", "is_event", "is_anime",
-                   "market_log_gross_52w", "market_releases_52w", "cast3_log_gross", "cast3_critic_score",
+                   "market_log_gross_52w", "market_releases_52w", "cast_log_gross", "cast3_critic_score",  # uses the top-3 cast
                    "comp_releases_prev", "comp_releases_week", "comp_releases_next", "comp_prev_top_budget",
                    "comp_budget_rank", "comp_same_genre", "comp_same_rating",
                    *[f"{p}_critic_score" for p in ["lead", "cast", "director", "writer", "producer", "composer",
@@ -71,11 +71,13 @@ PARAM_GRIDS = {
         "model__max_depth": [3, 4, 5, 6, 8, 10, 12, None],
         "model__min_samples_leaf": [5, 10, 20, 40, 80],
     },
+    # Widened around the simplification step's pinned best (0.03, 200, 15, 40, 0.0), which sat on the old
+    # grid's edges (L2 can't go below 0).
     "hgb": {
-        "model__learning_rate": [0.03, 0.1],
-        "model__max_iter": [200, 500],
-        "model__max_leaf_nodes": [15, 31],
-        "model__min_samples_leaf": [20, 40],
+        "model__learning_rate": [0.01, 0.03],
+        "model__max_iter": [100, 200, 400],
+        "model__max_leaf_nodes": [7, 15],
+        "model__min_samples_leaf": [40, 80],
         "model__l2_regularization": [0.0, 1.0],
     },
 }

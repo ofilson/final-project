@@ -136,6 +136,21 @@ Compare each on CV only, one change at a time, and keep the two models' input li
   2's reference. Run 2 is the fallback with critic keeping `composer_log_gross` and `franchise_log_gross`, in case
   critic's two small latest-fold losses (+0.05 each) add up. Run 3 swaps the top-5 cast track record for the top 3
   (new `cast3` group in `TRACK_GROUPS`, left out of the other runs), against run 1. After this: widen the grids.
+- **Round 3 results:** run 1 (combined) passes against round 2's reference: box office 1.0729 -> 1.0739 (latest fold
+  1.1180 -> 1.1185), critic 21.827 -> 21.852 (22.885 -> 22.936), weekly points 1,216 (gap +0.256 [0.204, 0.309]).
+  The fallback (critic keeps `composer_log_gross`, `franchise_log_gross`) was a little better for critic
+  (21.847, 22.898) but within noise of run 1, so the simpler run 1 stays. Top 3 cast vs top 5 (against run 1): box
+  office 1.0761 (1.1225), slightly worse, so it keeps the top 5; critic 21.852 (22.798), same mean, latest fold
+  -0.14 and fold std 0.68 -> 0.61, so critic score uses the top 3 (`cast3_log_gross`).
+- **Final inputs (done):** box office 47 inputs (92 encoded columns, from 162), critic score 35 (104 encoded
+  columns, from 162), in each model script's `EXCLUDE_COLUMNS` and the runner. From the start of the step (pinned
+  reference, box office unweighted): box office CV RMSE 1.0846 -> 1.0739 with the 8-year half-life, critic score
+  22.477 -> 21.852 with fold std 1.23 -> 0.61. Weekly points stayed within noise throughout (1,216 -> 1,216-1,218).
+- **Not settled, for later:** `subgenre` is box office's top input by far (+0.63, the next is +0.20), and its
+  Unknown share is 27% in training but 6% in the holdout (the "<- check" line; `geographical_setting`'s line there
+  is only the report, neither model uses it now). `hgb` treats Unknown as missing, so the model partly learned what
+  a blank subgenre means in older films. A training-only check: does a blank subgenre track the year, or the movie's
+  size within a year?
 - **Drop what has no effect.** Step 3's importance lists (last fold only, so noisy) had these at or below 0: for box office `is_uk`, `is_performance`, `is_anime`, `genres`, `social_setting`, `geographical_setting`, `companies` and `source`; for critic score `is_franchise`, `is_event`, `is_anime`, `social_setting`, `geographical_setting`, `time_period_setting`, `num_languages` and `source`. `opened_limited` barely helps box office (+0.015 ± 0.011) but is the third input for critic score.
 - **Combine the rare category flags (done, dropped instead).** `is_re_release` (about 6 training movies), `is_event` (about 23) and `is_performance` (about 41) are fewer than the minimum leaf size (40), so a tree can never split on them. The combined `is_special_release` flag scored 0 in every fold too (round 1), so it was removed from `features.py` and all four flags are left out. The flags stay in the data for the budget rules and the critic score target.
 - **Gen 2 follow-ups.** Candidates from the gen 2 runs (importances are the latest fold only, so noisy):
@@ -153,7 +168,7 @@ Compare each on CV only, one change at a time, and keep the two models' input li
 - **Franchise hindsight check.** Look at the movies `franchise_known` treats as originals for real sequels the rule
   misses. All of them are now written to `modeling/output/franchise_originals.csv` on every model run. The sample
   data already shows one: "Return to Silent Hill" (no number in the title, no sequel label).
-- **Widen the `hgb` grids.** Every best setting in step 3 was on the edge of its grid (learning rate 0.03, 500 iterations, 15 leaves, minimum leaf 40, L2 1.0), so the best may lie outside. Do it after the inputs are simplified.
+- **Widen the `hgb` grids.** Every best setting in step 3 was on the edge of its grid (learning rate 0.03, 500 iterations, 15 leaves, minimum leaf 40, L2 1.0), so the best may lie outside. Do it after the inputs are simplified. Queued: each model script's `PARAM_GRIDS["hgb"]` is now 48 settings around the pinned best (box office: learning rate 0.01/0.03, 500/1000/2000 iterations, 7/15 leaves, minimum leaf 40/80, L2 1/3; critic: 0.01/0.03, 100/200/400, 7/15, 40/80, L2 0/1). The runner runs the final inputs pinned first (the reference), then with these grids. If a best is on an edge again, widen once more.
 
 ## Training data
 Done first, before the simplification runs. Fit weights are `SAMPLE_WEIGHTS` in each model script and

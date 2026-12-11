@@ -50,31 +50,32 @@ WEAK_COMPETITION = ["comp_releases_prev", "comp_releases_week", "comp_releases_n
                     "comp_budget_rank", "comp_same_genre", "comp_same_rating"]  # all comp_* but comp_budget_vs_top
 CREW = ["lead", "cast", "director", "writer", "producer", "composer", "cinematographer", "editor"]
 CREW_CRITIC_SCORES = [f"{p}_critic_score" for p in CREW]
-RUN_NOTE = "simplify 3: round 2 passes combined"  # what changed in this run (required), for every row this run adds to modeling/results/
+RUN_NOTE = "simplify: final inputs (critic top-3 cast)"  # what changed in this run (required), for every row this run adds to modeling/results/
 IS_SAMPLE_RUN = False  # True: the sample data, nothing is added to modeling/results/
 BOX_OFFICE_MODEL = "hgb"  # "tree" (gen 1) or "hgb" (gen 2)
 CRITIC_SCORE_MODEL = "hgb"
 # Input columns (features.FEATURE_COLUMNS) left out of both models: the multi-hots replaced by track records,
-# then the simplification step's drops (rounds 1 and 2), and the top-3 cast columns (on trial in round 3).
-CAST3 = ["cast3_log_gross", "cast3_critic_score"]
-EXCLUDE_COLUMNS = ["distributors", "companies", *FLAGS, *MARKET, *CAST3]
+# then the simplification step's drops (rounds 1-3). Box office keeps the top-5 cast, critic score the top 3.
+EXCLUDE_COLUMNS = ["distributors", "companies", *FLAGS, *MARKET, "cast3_critic_score"]
 # left out of the box office model only (on top of EXCLUDE_COLUMNS)
 BOX_OFFICE_EXCLUDE = ["social_setting", "geographical_setting", "time_period_setting",
                       "comp_releases_prev", "comp_releases_week", "comp_releases_next", "comp_same_genre",
                       "comp_same_rating", "lead_log_gross", "writer_log_gross", "composer_log_gross",
-                      "dist_years_active"]
+                      "dist_years_active", "cast3_log_gross"]
 # left out of the critic score model only
 CRITIC_SCORE_EXCLUDE = [*WEAK_COMPETITION, *CREW_CRITIC_SCORES, "school_status", "holiday",
                         "release_year", "franchise_entries", "is_franchise", "geographical_setting",
-                        "time_period_setting", "composer_log_gross", "franchise_log_gross"]
+                        "time_period_setting", "composer_log_gross", "franchise_log_gross", "cast_log_gross"]
 # None: the script's PARAM_GRIDS for the model. Or a grid of its own, e.g.
 # {"model__learning_rate": [0.01, 0.03], "model__max_iter": [500, 1000], ...}
-# Simplification step: pinned to the best settings of "gen 2: crew and company track records" (one fit per
-# fold, much faster). Widen the grids again once the inputs are settled.
-BOX_OFFICE_GRID = {"model__learning_rate": [0.03], "model__max_iter": [500], "model__max_leaf_nodes": [15],
-                   "model__min_samples_leaf": [40], "model__l2_regularization": [1.0]}
-CRITIC_SCORE_GRID = {"model__learning_rate": [0.03], "model__max_iter": [200], "model__max_leaf_nodes": [15],
-                     "model__min_samples_leaf": [40], "model__l2_regularization": [0.0]}
+# The pinned settings of the simplification step (the best of "gen 2: crew and company track records"): one
+# fit per fold. None (below) = the scripts' PARAM_GRIDS, widened after the simplification step.
+PINNED_BOX_OFFICE_GRID = {"model__learning_rate": [0.03], "model__max_iter": [500], "model__max_leaf_nodes": [15],
+                          "model__min_samples_leaf": [40], "model__l2_regularization": [1.0]}
+PINNED_CRITIC_SCORE_GRID = {"model__learning_rate": [0.03], "model__max_iter": [200], "model__max_leaf_nodes": [15],
+                            "model__min_samples_leaf": [40], "model__l2_regularization": [0.0]}
+BOX_OFFICE_GRID = None
+CRITIC_SCORE_GRID = None
 # Fit weights (training.sample_weights), per model: half_life_years None = off, or e.g. 8 (a movie 8 years
 # older than the fit's latest counts half); covid_weight scales 2020-2021 (1.0 = off). Scores stay unweighted.
 BOX_OFFICE_WEIGHTS = {"half_life_years": 8, "covid_weight": 1.0}  # chosen in "training data: half-life 8y"
@@ -87,23 +88,16 @@ TOP_IMPORTANCES = 8  # permutation importances in the summary, per model
 BOTTOM_IMPORTANCES = 20  # the lowest ones too (drop candidates), per model
 # The registry run the summary compares with (its RUN_NOTE, the latest row with that note and the same
 # models). None: the latest earlier row with the same models.
-COMPARE_TO = "simplify: round 2 reference (round 1 drops combined)"
+COMPARE_TO = "simplify 3: round 2 passes combined"
 # Several runs in one go: each dict changes some of the settings above for one run (the others stay as set),
 # run in order, with every summary printed together at the end. [] = one run with the settings above.
 # A COMPARE_TO may name an earlier run's RUN_NOTE in this list.
-# Simplification, round 3 (the last input round): run 1 combines round 2's passes (the settings above) and is
-# compared with round 2's reference; run 2 is the fallback if critic score's two small losses add up; run 3
-# tries the top 3 cast instead of the top 5, against run 1.
-ROUND2_NOTE = COMPARE_TO
-CRITIC_FALLBACK = [c for c in CRITIC_SCORE_EXCLUDE if c not in ("composer_log_gross", "franchise_log_gross")]
+# Run 1: the final inputs with the pinned settings, a reference for the grid (box office matches round 3's
+# run 1, critic score its run 3). Run 2: the same inputs with the widened grids (a full grid search, slower).
+GRID_NOTE = "grid: widened hgb grids (final inputs)"
 RUNS = [
-    {"RUN_NOTE": RUN_NOTE},
-    {"RUN_NOTE": "simplify 3: as run 1, critic keeps composer/franchise log gross", "COMPARE_TO": ROUND2_NOTE,
-     "CRITIC_SCORE_EXCLUDE": CRITIC_FALLBACK},
-    {"RUN_NOTE": "simplify 3: top 3 cast instead of top 5", "COMPARE_TO": RUN_NOTE,
-     "EXCLUDE_COLUMNS": ["distributors", "companies", *FLAGS, *MARKET],
-     "BOX_OFFICE_EXCLUDE": BOX_OFFICE_EXCLUDE + ["cast_log_gross", "cast_critic_score"],
-     "CRITIC_SCORE_EXCLUDE": CRITIC_SCORE_EXCLUDE + ["cast_log_gross", "cast3_critic_score"]},
+    {"RUN_NOTE": RUN_NOTE, "BOX_OFFICE_GRID": PINNED_BOX_OFFICE_GRID, "CRITIC_SCORE_GRID": PINNED_CRITIC_SCORE_GRID},
+    {"RUN_NOTE": GRID_NOTE, "COMPARE_TO": RUN_NOTE},
 ]
 # ------------------------------------------------------------------------------
 
