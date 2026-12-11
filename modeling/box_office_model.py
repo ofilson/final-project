@@ -67,7 +67,11 @@ DATASET_PATH = dataset_path(IS_SAMPLE_RUN)
 MODEL = "hgb"  # "tree" (gen 1) or "hgb" (gen 2)
 # Input columns (features.FEATURE_COLUMNS) to leave out: the multi-hots replaced by track records, then the
 # simplification step's drops (FUTURE_ENHANCEMENTS.md).
-EXCLUDE_COLUMNS = ["distributors", "companies", "is_re_release", "is_performance", "is_event", "is_anime", "market_log_gross_52w", "market_releases_52w"]
+EXCLUDE_COLUMNS = ["distributors", "companies", "is_re_release", "is_performance", "is_event", "is_anime",
+                   "market_log_gross_52w", "market_releases_52w", "cast3_log_gross", "cast3_critic_score",
+                   "social_setting", "geographical_setting", "time_period_setting",
+                   "comp_releases_prev", "comp_releases_week", "comp_releases_next", "comp_same_genre",
+                   "comp_same_rating", "lead_log_gross", "writer_log_gross", "composer_log_gross", "dist_years_active"]
 RUN_NOTE = "gen 2: crew and company track records"  # what changed in this run, for modeling/results/cv_scores.csv
 SCORE_HOLDOUT = False  # True only for the final run (see .kiro/steering/holdout.md)
 # Fit weights (training.sample_weights): half_life_years None = every year counts the same, or e.g. 8

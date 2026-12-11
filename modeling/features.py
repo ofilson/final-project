@@ -99,6 +99,9 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import FunctionTransformer, OneHotEncoder, OrdinalEncoder
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
+# load_dataset(report=True) lists every franchise-tagged movie franchise_known treats as an original here
+# (not committed), for checking the rule by hand.
+FRANCHISE_ORIGINALS_PATH = Path(__file__).resolve().parent / "output" / "franchise_originals.csv"
 
 # --- Settings ------------------------------------------------------------------
 # First weekend of the holdout (real data). Fixed for all of mk2: don't move it
@@ -203,6 +206,7 @@ TRACK_GROUPS = {
     "franchise": ("franchise", ("entries",), None),
     "lead": ("tmdb_cast_ids", (), 1),
     "cast": ("tmdb_cast_ids", (), 5),
+    "cast3": ("tmdb_cast_ids", (), 3),  # simplification step: the top 3 instead of the top 5
     "director": ("tmdb_director_ids", (), None),
     "writer": ("tmdb_writer_ids", (), None),
     "producer": ("tmdb_producer_ids", (), None),
@@ -294,7 +298,7 @@ DERIVED_COLUMNS = {
     "school_status": f"school break {WEEK} falls in (best guess), or in_school",
 }
 for _prefix, (_column, _, _limit) in TRACK_GROUPS.items():
-    _who = {"lead": "lead actor's", "cast": "top-5 cast's", "company": "companies'"}.get(_prefix, f"{_prefix}s'")
+    _who = {"lead": "lead actor's", "cast": "top-5 cast's", "cast3": "top-3 cast's", "company": "companies'"}.get(_prefix, f"{_prefix}s'")
     DERIVED_COLUMNS.setdefault(f"{_prefix}_log_gross", f"{_who} earlier log gross")
     DERIVED_COLUMNS.setdefault(f"{_prefix}_critic_score", f"{_who} earlier critic score")
 UNKNOWN = "Unknown"  # make_final_dataset.py's fill for a missing category
@@ -411,6 +415,11 @@ def load_dataset(path: Path, report: bool = False) -> pd.DataFrame:
         if dropped.any():
             names = df.loc[dropped, ["movie_name", WEEK]].tail(12)
             print("  Latest treated as originals: " + "; ".join(f"{n} ({w:%Y})" for n, w in names.to_numpy()))
+            originals = df.loc[dropped, ["movie_name", "chart_date", WEEK, "franchise"]].copy()
+            originals["franchise"] = originals["franchise"].map(" | ".join)
+            FRANCHISE_ORIGINALS_PATH.parent.mkdir(parents=True, exist_ok=True)
+            originals.to_csv(FRANCHISE_ORIGINALS_PATH, index=False, date_format="%Y-%m-%d")
+            print(f"  All {len(originals):,} are listed in {FRANCHISE_ORIGINALS_PATH}")
         print("List columns read from JSON (movies with at least one item, average items per movie):")
         for name in JSON_LIST_COLUMNS:
             lengths = df[name].map(len)

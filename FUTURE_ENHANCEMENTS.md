@@ -119,6 +119,23 @@ Compare each on CV only, one change at a time, and keep the two models' input li
   office the 3 settings lists; critic `composer_log_gross`, `franchise_log_gross`), box office release and
   same-genre/rating counts (keeping `comp_budget_rank`, `comp_prev_top_budget`) with critic `holiday`, and box office
   `lead`/`writer`/`composer_log_gross` with `dist_years_active`.
+- **Round 2 results:** run 1 (round 1 combined): box office 1.0800 -> 1.0729 (latest fold 1.1325 -> 1.1180), critic
+  22.477 -> 21.827 (23.297 -> 22.885), weekly points 1,211 (gap +0.250 [0.199, 0.303]). Against run 1:
+
+  | Run | Box office change (latest fold) | Critic change (latest fold) | Verdict |
+  |---|---|---|---|
+  | unused part 1 | +0.0042 (+0.013) | -0.004 (+0.049) | box office keeps; critic drops |
+  | unused part 2 | -0.0008 (+0.0025) | +0.018 (+0.047) | both drop |
+  | comp counts / critic `holiday` | -0.0013 (+0.0003) | -0.013 (+0.016) | both drop |
+  | box office weak track records | -0.0013 (+0.0005) | (same as run 1) | box office drops |
+
+  Box office's 3 settings lists were 55 of its 156 encoded columns, and `geographical_setting` was the input flagged
+  for a training vs holdout gap (17.7% vs 30.8%); neither model uses it now.
+- **Round 3, the last input round (queued in `RUNS`):** run 1 combines round 2's passes (now the base settings in
+  the runner and the model scripts: box office leaves out 22 columns, critic score 34) and is compared with round
+  2's reference. Run 2 is the fallback with critic keeping `composer_log_gross` and `franchise_log_gross`, in case
+  critic's two small latest-fold losses (+0.05 each) add up. Run 3 swaps the top-5 cast track record for the top 3
+  (new `cast3` group in `TRACK_GROUPS`, left out of the other runs), against run 1. After this: widen the grids.
 - **Drop what has no effect.** Step 3's importance lists (last fold only, so noisy) had these at or below 0: for box office `is_uk`, `is_performance`, `is_anime`, `genres`, `social_setting`, `geographical_setting`, `companies` and `source`; for critic score `is_franchise`, `is_event`, `is_anime`, `social_setting`, `geographical_setting`, `time_period_setting`, `num_languages` and `source`. `opened_limited` barely helps box office (+0.015 ± 0.011) but is the third input for critic score.
 - **Combine the rare category flags (done, dropped instead).** `is_re_release` (about 6 training movies), `is_event` (about 23) and `is_performance` (about 41) are fewer than the minimum leaf size (40), so a tree can never split on them. The combined `is_special_release` flag scored 0 in every fold too (round 1), so it was removed from `features.py` and all four flags are left out. The flags stay in the data for the budget rules and the critic score target.
 - **Gen 2 follow-ups.** Candidates from the gen 2 runs (importances are the latest fold only, so noisy):
@@ -133,8 +150,9 @@ Compare each on CV only, one change at a time, and keep the two models' input li
   have more unreviewed movies, so they don't explain the spread. Next: rerun without the crew critic columns
   (`<group>_critic_score` for the crew groups) and compare the per-fold RMSE; also note the critic grid's best L2
   moved from 1.0 to 0.0 in this run.
-- **Franchise hindsight check.** Look at the movies `franchise_known` treats as originals (load report, section 1)
-  for real sequels the rule misses.
+- **Franchise hindsight check.** Look at the movies `franchise_known` treats as originals for real sequels the rule
+  misses. All of them are now written to `modeling/output/franchise_originals.csv` on every model run. The sample
+  data already shows one: "Return to Silent Hill" (no number in the title, no sequel label).
 - **Widen the `hgb` grids.** Every best setting in step 3 was on the edge of its grid (learning rate 0.03, 500 iterations, 15 leaves, minimum leaf 40, L2 1.0), so the best may lie outside. Do it after the inputs are simplified.
 
 ## Training data
