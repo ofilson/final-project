@@ -71,13 +71,13 @@ PARAM_GRIDS = {
         "model__max_depth": [3, 4, 5, 6, 8, 10, 12, None],
         "model__min_samples_leaf": [5, 10, 20, 40, 80],
     },
-    # Widened around the simplification step's pinned best (0.03, 200, 15, 40, 0.0), which sat on the old
-    # grid's edges (L2 can't go below 0).
+    # Widened twice: around the simplification step's pinned best (0.03, 200, 15, 40, 0.0), then around the
+    # first widened grid's best (0.03, 400, 15, 80, 0.0), which sat on its edges (L2 can't go below 0).
     "hgb": {
-        "model__learning_rate": [0.01, 0.03],
-        "model__max_iter": [100, 200, 400],
-        "model__max_leaf_nodes": [7, 15],
-        "model__min_samples_leaf": [40, 80],
+        "model__learning_rate": [0.03, 0.05],
+        "model__max_iter": [200, 400, 800],
+        "model__max_leaf_nodes": [15, 31],
+        "model__min_samples_leaf": [80, 160],
         "model__l2_regularization": [0.0, 1.0],
     },
 }

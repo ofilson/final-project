@@ -85,14 +85,14 @@ PARAM_GRIDS = {
         "model__max_depth": [3, 4, 5, 6, 8, 10, 12, None],
         "model__min_samples_leaf": [5, 10, 20, 40, 80],
     },
-    # Widened around the simplification step's pinned best (0.03, 500, 15, 40, 1.0), which sat on the old
-    # grid's edges.
+    # Widened twice: around the simplification step's pinned best (0.03, 500, 15, 40, 1.0), then around the
+    # first widened grid's best (0.01, 1000, 15, 40, 1.0), which sat on its edges.
     "hgb": {
-        "model__learning_rate": [0.01, 0.03],
-        "model__max_iter": [500, 1000, 2000],
-        "model__max_leaf_nodes": [7, 15],
-        "model__min_samples_leaf": [40, 80],
-        "model__l2_regularization": [1.0, 3.0],
+        "model__learning_rate": [0.005, 0.01, 0.02],
+        "model__max_iter": [1000, 2000],
+        "model__max_leaf_nodes": [15, 31],
+        "model__min_samples_leaf": [20, 40],
+        "model__l2_regularization": [0.3, 1.0],
     },
 }
 TOP_FEATURES = 40  # permutation importances printed (40 shows every input)

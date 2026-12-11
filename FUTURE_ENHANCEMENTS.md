@@ -168,10 +168,26 @@ Compare each on CV only, one change at a time, and keep the two models' input li
 - **Blank inputs check (`modeling/check_blanks.py`, was `check_subgenre.py`):** the same checks for each blank in
   `BLANKS`: subgenre, median-filled budget (`budget_missing`), Unknown-only distributor, and Unknown source,
   production method or creative type. Training outcomes only.
-- **Budget without the flag (queued):** against `subgenre: dropped (both models)`, both models leave out
-  `budget_missing`, so they get the median-filled budget (year + genre + kind) as if it were real; run 2 also sets
-  `features.COMPETITION_FILLED_BUDGETS` so the `comp_*` columns rank filled budgets too, leaving no input that
-  shows a budget was filled. Grids stay pinned to the grid run's best until this is settled, then widen again.
+- **Blank inputs results:** a missing budget also marks small films (0.14x within year and genre; the flag alone
+  explains 29.6% of within-year variance), but unlike subgenre it doesn't fade: 17-25% before 2020, 28-34% in
+  2020-2023, and 32.0%, 32.6%, 32.5% in the holdout's 2024, 2025, 2026. Films from 2024 have had two more years to
+  get a budget reported than 2026's, yet are blank as often, so budgets aren't filled in later for the ones that
+  did well: the blank is set around release, when a booker can see it (no reported budget = a small or foreign
+  release), and the latest CV fold already has the holdout's share. Unknown-only distributor: 4.1% of training
+  (9% in 2000-04, then 1.5-4.5%), 2.7% of the holdout, explains 6.4%; kept (only the `dist_*` track records are
+  blank for it). Unknown source, production method or creative type: 3.0% of training, none since 2020 and none in
+  the holdout, explains 5.4%; kept, as the holdout can't hit that branch.
+- **Budget without the flag (done, flag kept):** against `subgenre: dropped (both models)`. Leaving out
+  `budget_missing` (the model gets the median-filled budget as if real): box office 1.2028 -> 1.2053 (latest fold
+  1.2040 -> 1.2138), but `comp_budget_vs_top` jumped to the second input (+0.196), because it is still blank for
+  filled budgets, so the flag only moved. With the `comp_*` columns ranking filled budgets too (no input shows a
+  filled budget): box office 1.2410 (1.2343), critic 21.817 -> 21.858, weekly points 1,213 -> 1,196 (gap +0.233,
+  the lowest of the step). The blank is knowable before release and costs 0.04 RMSE to hide, so `budget_missing`
+  and the blanked budgets stay as they were. (The `COMPETITION_FILLED_BUDGETS` option used for run 2 was removed.)
+- **Grid 2 (queued):** both scripts' `PARAM_GRIDS["hgb"]` widened again around the first widened grid's best (box
+  office: learning rate 0.005/0.01/0.02, 1000/2000 iterations, 15/31 leaves, minimum leaf 20/40, L2 0.3/1.0;
+  critic: 0.03/0.05, 200/400/800, 15/31, 80/160, L2 0/1; 48 settings each), against `subgenre: dropped (both
+  models)`.
 - **Drop what has no effect.** Step 3's importance lists (last fold only, so noisy) had these at or below 0: for box office `is_uk`, `is_performance`, `is_anime`, `genres`, `social_setting`, `geographical_setting`, `companies` and `source`; for critic score `is_franchise`, `is_event`, `is_anime`, `social_setting`, `geographical_setting`, `time_period_setting`, `num_languages` and `source`. `opened_limited` barely helps box office (+0.015 ± 0.011) but is the third input for critic score.
 - **Combine the rare category flags (done, dropped instead).** `is_re_release` (about 6 training movies), `is_event` (about 23) and `is_performance` (about 41) are fewer than the minimum leaf size (40), so a tree can never split on them. The combined `is_special_release` flag scored 0 in every fold too (round 1), so it was removed from `features.py` and all four flags are left out. The flags stay in the data for the budget rules and the critic score target.
 - **Gen 2 follow-ups.** Candidates from the gen 2 runs (importances are the latest fold only, so noisy):
