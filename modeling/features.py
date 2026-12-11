@@ -184,6 +184,17 @@ TARGETS = {
 }
 MARKET_WEEKS = 52  # weeks before a movie's WEEK that the market trend columns average over
 MARKET_COLUMNS = ["market_log_gross_52w", "market_releases_52w"]  # built by add_market_trend in load_dataset
+# Built by add_competition in load_dataset, from the other movies booked in the same and nearby weeks.
+COMPETITION_COLUMNS = [
+    "comp_releases_prev",      # movies booked the week before
+    "comp_releases_week",      # other movies booked the same week
+    "comp_releases_next",      # movies booked the week after
+    "comp_prev_top_budget",    # largest known budget booked the week before (the strongest holdover)
+    "comp_budget_rank",        # this movie's known budget among the week's known budgets (1 = largest)
+    "comp_budget_vs_top",      # log(own budget / largest other known budget that week); > 0 = the week's biggest
+    "comp_same_genre",         # other movies that week with the same genre
+    "comp_same_rating",        # other movies that week with the same rating
+]
 NUMERIC_COLUMNS = [
     "inflation_adjusted_production_budget",
     "running_time",
@@ -192,6 +203,7 @@ NUMERIC_COLUMNS = [
     "num_countries",
     "num_languages",
     *MARKET_COLUMNS,
+    *COMPETITION_COLUMNS,
 ]
 CATEGORY_FLAGS = ["is_re_release", "is_performance", "is_event", "is_anime"]  # data/prep/categories.py
 BINARY_COLUMNS = ["budget_missing", "is_franchise", "is_us", "is_uk", "has_non_english", "opened_limited",
@@ -225,6 +237,14 @@ DERIVED_COLUMNS = {
     **{flag: "True/False -> 1/0 (categories.py)" for flag in CATEGORY_FLAGS},
     "market_log_gross_52w": f"mean log gross, prior {MARKET_WEEKS} wks",
     "market_releases_52w": f"movies booked, prior {MARKET_WEEKS} wks",
+    "comp_releases_prev": "movies booked the week before",
+    "comp_releases_week": "other movies booked that week",
+    "comp_releases_next": "movies booked the week after",
+    "comp_prev_top_budget": "top known budget, week before",
+    "comp_budget_rank": "known budget rank in week (1=top)",
+    "comp_budget_vs_top": "log own / top other known budget",
+    "comp_same_genre": "same-genre movies that week",
+    "comp_same_rating": "same-rating movies that week",
     "holiday": f"holiday in {WEEK}'s window (Wed before to Tue after), or none",
     "school_status": f"school break {WEEK} falls in (best guess), or in_school",
 }
@@ -296,6 +316,7 @@ def load_dataset(path: Path, report: bool = False) -> pd.DataFrame:
     df["still_in_release"] = in_release.astype(str).str.lower().eq("true")
     df = df.sort_values([WEEK, "chart_date"], kind="stable").reset_index(drop=True)
     df[MARKET_COLUMNS] = add_market_trend(df)
+    df[COMPETITION_COLUMNS] = add_competition(df)
 
     if report:
         heading("1. Load")
@@ -316,6 +337,10 @@ def load_dataset(path: Path, report: bool = False) -> pd.DataFrame:
               f"every movie in the file (training and holdout alike). {int(partial.sum()):,} movies booked before "
               f"{df[WEEK].min() + pd.Timedelta(weeks=MARKET_WEEKS):%Y-%m-%d} use the weeks seen so far (release "
               f"count scaled to {MARKET_WEEKS} weeks); {int(blank.sum()):,} in the first week are blank.")
+        known = df[COMPETITION_COLUMNS[4]].notna()
+        print(f"Competition ({len(COMPETITION_COLUMNS)} comp_* columns): from the other movies booked in the same "
+              f"week and the weeks either side, budgets, genre and rating only. {int(known.sum()):,} movies have a "
+              f"known budget to rank; the first week has no week before, the last no week after (blank).")
         print("List columns read from JSON (movies with at least one item, average items per movie):")
         for name in JSON_LIST_COLUMNS:
             lengths = df[name].map(len)
@@ -349,6 +374,55 @@ def add_market_trend(df: pd.DataFrame) -> pd.DataFrame:
     market = pd.DataFrame({MARKET_COLUMNS[0]: window["total"] / window["movies"],
                            MARKET_COLUMNS[1]: window["movies"] * MARKET_WEEKS / weeks_seen})
     return market.reindex(df[WEEK]).set_axis(df.index)
+
+
+def add_competition(df: pd.DataFrame) -> pd.DataFrame:
+    """COMPETITION_COLUMNS for every movie, from the movies booked (WEEK) in the
+    same week and the weeks either side. Only inputs known before release are
+    used (budgets, genre, rating), never grosses or scores, and release dates
+    are set months ahead, so a booker knows the slate. Built before the holdout
+    split, like the market trend, so a movie's values don't depend on the split.
+
+    Budgets filled with a median (budget_missing) count as unknown: they aren't
+    ranked or compared, and a movie with one gets blank rank and ratio.
+    Unknown genre or rating gives a blank same-genre or same-rating count.
+    The week before the data's first week and the week after its last are
+    blank (not 0), since they weren't collected."""
+    week = df[WEEK]
+    first, last = week.min(), week.max()
+    assumed = df["budget_missing"].astype(str).str.lower().eq("true")
+    budget = df[BUDGET].astype(float).mask(assumed)
+    per_week = week.value_counts()
+    top_budget = budget.groupby(week).max()
+
+    def at(offset: int, values: pd.Series, fill=np.nan) -> pd.Series:
+        """values (indexed by week) for the week `offset` weeks away; blank outside the data."""
+        other = week + pd.Timedelta(weeks=offset)
+        found = other.map(values).astype(float).fillna(fill)
+        return found.mask((other < first) | (other > last))
+
+    by_week = budget.groupby(week)
+    top1 = by_week.transform("max")
+    top2 = by_week.transform(lambda s: s.nlargest(2).iloc[-1] if s.notna().sum() >= 2 else np.nan)
+    # The largest budget among the *other* movies: the week's top unless this movie is it (ties: top2 == top1).
+    other_top = top1.where(budget.isna() | (budget < top1), top2)
+
+    def same(column: str) -> pd.Series:
+        values = df[column].astype(str)
+        counts = values.groupby(week).transform(lambda s: s.map(s.value_counts())) - 1
+        return counts.astype(float).mask(values == UNKNOWN)
+
+    out = pd.DataFrame({
+        "comp_releases_prev": at(-1, per_week, fill=0),
+        "comp_releases_week": week.map(per_week).astype(float) - 1,
+        "comp_releases_next": at(1, per_week, fill=0),
+        "comp_prev_top_budget": at(-1, top_budget),
+        "comp_budget_rank": by_week.rank(ascending=False, method="min"),
+        "comp_budget_vs_top": np.log(budget / other_top),
+        "comp_same_genre": same("genre"),
+        "comp_same_rating": same("rating"),
+    }, index=df.index)
+    return out[COMPETITION_COLUMNS]
 
 
 def holdout_split(df: pd.DataFrame, is_sample: bool = False,
@@ -543,6 +617,7 @@ def describe_features(train_X: pd.DataFrame, holdout_X: pd.DataFrame) -> None:
             values = f"{train_X[name].mean():>13.1%} {holdout_X[name].mean():>13.1%}"
         else:
             number = {"inflation_adjusted_production_budget": ",.0f",
+                      "comp_prev_top_budget": ",.0f", "comp_budget_vs_top": ".2f",
                       "market_log_gross_52w": ".2f"}.get(name, ".0f")  # no comma in years
             values = f"{train_X[name].median():>13{number}} {holdout_X[name].median():>13{number}}"
             source += " (median)"

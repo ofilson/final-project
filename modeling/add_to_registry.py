@@ -35,7 +35,7 @@ from features import FEATURE_COLUMNS, dataset_path  # noqa: E402
 from training import MODELS, OUTPUT_DIR, RESULTS_DIR  # noqa: E402
 
 # --- Settings: edit these before a run ---------------------------------------
-RUN_NOTE = ""  # what changed in this run (required), for every row this run adds to modeling/results/
+RUN_NOTE = "gen 2: competition"  # what changed in this run (required), for every row this run adds to modeling/results/
 IS_SAMPLE_RUN = False  # True: the sample data, nothing is added to modeling/results/
 BOX_OFFICE_MODEL = "hgb"  # "tree" (gen 1) or "hgb" (gen 2)
 CRITIC_SCORE_MODEL = "hgb"
@@ -48,7 +48,7 @@ BOX_OFFICE_GRID = None
 CRITIC_SCORE_GRID = None
 CV_SPLITS = 5  # time-ordered folds, the same for both models
 ASSUMED_BUDGETS_IN_BASELINE = False  # evaluate.py: True counts median-filled budgets as real ones
-WATCH_COLUMNS = []  # inputs to always report (importance, encoding), e.g. the ones this run adds
+WATCH_COLUMNS = ["comp_budget_rank", "comp_budget_vs_top", "comp_same_genre", "comp_releases_week"]  # inputs to always report (importance, encoding), e.g. the ones this run adds
 PARALLEL = True  # run the two models at the same time (each still uses every core for its grid search)
 TOP_IMPORTANCES = 8  # permutation importances in the summary, per model
 # ------------------------------------------------------------------------------
@@ -85,6 +85,7 @@ def run_worker(job: str) -> int:
         script.EXCLUDE_COLUMNS = list(exclude)
         script.SCORE_HOLDOUT = False
         script.CV_SPLITS = CV_SPLITS
+        script.TOP_FEATURES = len(FEATURE_COLUMNS)  # every input, so WATCH_COLUMNS are always in the log
         if grid is not None:
             script.PARAM_GRIDS = {**script.PARAM_GRIDS, model: grid}
     script.IS_SAMPLE_RUN, script.DATASET_PATH = IS_SAMPLE_RUN, dataset_path(IS_SAMPLE_RUN)
