@@ -38,30 +38,79 @@ files.
 | Step | Script | Reads | Writes |
 |---|---|---|---|
 | 1. Box office | `data/import/get_box_office.py` | The Numbers | `data/box_office.csv` |
+| 1b. Weekend charts | `data/import/get_weekend_charts.py` | The Numbers | `data/weekend_charts.csv` |
 | 2. Ratings | `data/import/get_ratings.py` | `box_office.csv`, OMDb | `ratings.csv`, `movie_data.csv`, `skipped.csv`, `not-found.csv` |
+| 2b. Release info | `data/import/get_release_info.py` | `movie_data.csv`, The Numbers | `release_info.csv` |
+| 2c. Wide weekends | `data/prep/make_wide_weekends.py` | `movie_data.csv`, `weekend_charts.csv`, `release_info.csv` | `wide_weekends.csv` |
 | 3. Movie info | `data/import/get_movie_info.py` | `movie_data.csv`, TMDB | `info.csv`, `tmdb_not_found.csv`, `movie_data.csv` |
-| 4. Clean | `data/prep/initial_cleaning.py` | `movie_data.csv` | `movie_data_cleaned.csv` |
+| 3b. Critic scores | `data/import/get_critic_scores_wikidata.py` | `movie_data.csv`, Wikidata | `wikidata_scores.csv` |
+| 4. Clean | `data/prep/initial_cleaning.py` | `movie_data.csv`, `wide_weekends.csv`, `wikidata_scores.csv` | `movie_data_cleaned.csv` |
 | 5. Fix matches | `data/import/fix_matches.py` | the import files | `match_review.csv`, then the fixed import files |
 | 6. Final dataset | `data/prep/make_final_dataset.py` | `movie_data_cleaned.csv` | `final_dataset.csv` |
-| 7. Models | `modeling/box_office_tree.py`, `modeling/critic_score_tree.py` | `final_dataset.csv` | `modeling/output/` |
-| 8. Evaluate | `modeling/evaluate.py` | `final_dataset.csv`, the saved models | `modeling/output/evaluation_weeks.csv` |
+| 7. Models | `modeling/box_office_model.py`, `modeling/critic_score_model.py` | `final_dataset.csv` | `modeling/output/`, `modeling/results/cv_scores.csv` |
+| 8. Evaluate | `modeling/evaluate.py` | `final_dataset.csv`, step 7's predictions | `modeling/output/`, `modeling/results/weekly_picks.csv` |
 
 Notes on the steps:
 
 - **1.** Can be stopped and rerun; finished weekends are skipped.
+- **1b.** Saves every movie on every weekend chart, not only the new releases (about half an hour). Can be
+  stopped and rerun. It shares the page cache with step 1, so don't run both at once. Nothing reads its
+  output yet; it is the source for each movie's wide weekend (see FUTURE_ENHANCEMENTS.md).
 - **2.** OMDb's free tier allows 1,000 requests a day, so this takes several days. Rerun it each day.
   Between runs, review `skipped.csv` (see the script's docstring).
+- **2b.** Saves each movie's Domestic Releases lines (dates, release types, distributors) from its page, one
+  page per movie (about a second each; 6,600 movies take around 2 hours). Run it after step 2; rerun it later to
+  pick up movies added since. Can be stopped and rerun. Some movies have a new address on the site
+  since step 1 ("Frequency" is now "Frequency-(2000)"); the script finds those through `weekend_charts.csv`, and a rerun
+  tries pages saved as not found (`page_found` False) again. Movies it can't match go in
+  `data/prep/key_overrides.csv` (movie_key, chart_date and the key the site uses now); steps 2b and 2c read it.
+- **2c.** Finds each movie's wide weekend (the first weekend with 200+ theaters within 12 weeks) and booking
+  weekend, its biggest weekend, whether it opened limited, and its distributor. Rebuilt on every run; the
+  report shows where the theaters rule and the release-type rule disagree. Movies whose key changed on the
+  site are matched to their chart rows by title (`chart_key` column). Step 4 joins its output.
+- **4.** Adds the booking columns from `wide_weekends.csv` next to the opening weekend ones
+  (`booking_date`, `booking_rule`, `booking_theaters`, `inflation_adjusted_booking_weekend`, `opened_limited`,
+  `distributor`, `pending`). Run step 2c first; a movie missing from it gets blanks and a warning.
+- **3b.** Optional. Looks up Rotten Tomatoes and Metacritic scores on Wikidata (by IMDb ID) for the movies OMDb
+  has none for. Step 4 uses them where OMDb's are blank (`metascore_source`, `rotten_tomatoes_source`).
 - **5.** Lists the movies step 4 flagged as possible wrong matches. Fill in the fixes, rerun this
   script, then rerun step 4.
+- **6.** Drops movies without a booking weekend gross, pending movies and re-entries, and fills blanks. Movies
+  with no Metascore and no Rotten Tomatoes score (not reviewed by critics) are kept with `critical_score` 0, and so
+  are re-releases (their reviews are the original film's). Distributors become a list (`distributors`); `data/prep/distributor_aliases.csv` merges renamed ones and
+  splits co-releases.
+- **7.** `MODEL` picks `"hgb"` (gradient boosting, gen 2) or `"tree"` (the gen 1 decision tree). The box
+  office model predicts the booking weekend gross (the first weekend with 200+ theaters, see step 2c). Set `RUN_NOTE` to say what changed; each real-data run adds a
+  row to `modeling/results/`, which is committed.
+- **8.** Scores out-of-fold predictions on the training weekends by default (`EVALUATE_ON = "cv"`). Set
+  `BOX_OFFICE_MODEL` and `CRITIC_SCORE_MODEL` to the models step 7 ran.
+- **7 + 8 in one go:** `python modeling/add_to_registry.py` runs both models (side by side) and then
+  `evaluate.py` with one settings block (`RUN_NOTE`, models, excluded columns, grids, folds), without editing
+  the scripts. It shows a progress line, saves the full output to `modeling/output/logs/`, and ends with a
+  short summary: the change against the previous registry rows, each fold's RMSE, the top and lowest
+  importances and the `WATCH_COLUMNS`. `RUNS` queues several runs with all summaries printed at the end.
+  Cross-validation only; the final holdout run uses the scripts themselves.
+- `data/prep/review_data.py` checks `final_dataset.csv` for blanks by year, movie category candidates
+  (re-releases, concerts, events) and budgets that may be wrong. It only looks at inputs, never outcomes.
+- `data/prep/check_budgets_wikidata.py` compares TMDB budgets of non-English films with Wikidata's
+  (matched on IMDb ID, which records the currency) and suggests `budget_overrides.csv` lines.
+- Category and budget fixes for single movies go in `data/prep/category_overrides.csv` and
+  `data/prep/budget_overrides.csv` (match on `chart_date` and `movie_name`, `chart_date` as YYYY-MM-DD), then
+  rerun step 6. A budget there is in US dollars of the movie's year (step 6 adjusts it for inflation).
+- `data/prep/find_missing_critic_scores.py` lists the movies missing a Metascore or Rotten Tomatoes score
+  (`missing_critic_scores.csv`, with search links). Scores found by hand go in
+  `data/prep/critic_score_overrides.csv`, then rerun steps 4 and 6.
 - `data/prep/find_nulls.py` counts the empty values in a cleaned file, to check steps 4 and 6.
 
 Every script prints a report of what it did. The details of each step are in its docstring.
 
 ## Holdout rule
 
-The most recent 10% of movies are the holdout. It is scored once, at the end of each model
-generation. While building, choose features and settings on the cross-validation scores the
-modeling scripts print, not on holdout scores or `evaluate.py` results. The full rule is in
+Every weekend from `HOLDOUT_START` (in `modeling/features.py`) on is the holdout, about the most
+recent 10% of movies. It is scored once, at the end of each model generation: set
+`SCORE_HOLDOUT = True` in both model scripts and `EVALUATE_ON = "holdout"` in `evaluate.py`. While
+building, choose features and settings on the cross-validation scores and the `EVALUATE_ON = "cv"`
+weekly picks. The full rule is in
 [.kiro/steering/holdout.md](.kiro/steering/holdout.md).
 
 ## Further work

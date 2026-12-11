@@ -10,6 +10,9 @@ __pycache__/
 
 # Data made by the scripts (the sample copies in data/sample_data/ are committed)
 data/box_office.csv
+data/weekend_charts.csv
+data/release_info.csv
+data/wide_weekends.csv
 data/ratings.csv
 data/movie_data.csv
 data/skipped.csv
@@ -20,6 +23,11 @@ data/match_review.csv
 data/match_review_log.csv
 data/movie_data_cleaned.csv
 data/final_dataset.csv
+data/category_review.csv
+data/budget_review.csv
+data/budget_wikidata_review.csv
+data/wikidata_scores.csv
+data/missing_critic_scores.csv
 data/backups/
 data/sample_data/backups/
 data/import/cache/
