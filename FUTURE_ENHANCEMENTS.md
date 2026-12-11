@@ -105,13 +105,30 @@ the scores stay unweighted, and the registry logs them (`sample_weights`).
   trains to 2021-12 and scores 2022-2023) or a decision on principle.
   Skipped for now.
 - **Weight recent years more** (`sample_weight`). `half_life_years`, counted back from each fit's latest movie, weights
-  scaled to mean 1 so `l2_regularization` keeps its strength. Runs queued in `add_to_registry.py`'s `RUNS`: the
-  reference (no weights), then half-lives of 16, 8 and 4 years for both models; each model keeps its own best.
+  scaled to mean 1 so `l2_regularization` keeps its strength. **Done: box office 8 years, critic score none.**
+
+  | Run (both models weighted) | Box office CV RMSE (latest fold) | Critic CV RMSE (latest fold) | Critic week spearman | Weekly points (gap) |
+  |---|---|---|---|---|
+  | Reference, no weights | 1.0846 (1.1394) | 22.477 (23.297) | 0.577 | 1,216 (+0.256) |
+  | half-life 16y | 1.0848 (1.1571) | 22.553 (23.266) | 0.582 | 1,222 (+0.263) |
+  | half-life 8y | **1.0800 (1.1325)** | 22.579 (23.257) | 0.582 | 1,227 (+0.268) |
+  | half-life 4y | 1.0847 (1.1437) | 22.586 (23.392) | 0.588 | 1,226 (+0.267) |
+
+  Box office: 8 years is the only half-life past the keep rule (-0.0046), better on folds 2-5 and slightly worse on
+  fold 1 (1.179 -> 1.188), where the fits cover only about 4 years. 16 and 4 are flat, so part of the gain may be
+  noise, but it is the best on both the mean and the latest fold. Critic score: every half-life raised CV RMSE by
+  0.08-0.11 (over the 0.05 limit), while the within-week ranking rose a little (+0.005 to +0.011), the same pattern as
+  the crew track records. Kept unweighted. Weekly point changes are all inside the reference's gap interval
+  [0.205, 0.307]. `box_office_model.py`'s `SAMPLE_WEIGHTS` and the runner use 8 years for box office from here on.
 - **Re-releases out of the critic score target (done in code, needs `make_final_dataset.py` rerun):** a re-release's
   reviews are the original film's, so it now gets `critical_score` 0 like an unreviewed movie (it can't be the week's
   critic top) and is left out of the percentile ranks. Metascore or Rotten Tomatoes was already required (unreviewed
-  movies get 0). About 6 training movies, so the effect should be small; track records that use critic scores change
-  slightly too.
+  movies get 0). 11 movies in the full data (`make_final_dataset.py` report); track records that use critic scores
+  change slightly too. Rebuilt and run as `simplify: reference (pinned grid, all-fold importances, re-releases out of
+  critic target)`: against the crew and company run (same pinned settings, same 5,860 training movies) box office CV
+  RMSE 1.0782 -> 1.0846 (latest fold 1.1458 -> 1.1394), critic 22.359 -> 22.477, weekly points 1,227 -> 1,216. That
+  is the new baseline. The box office shift is larger than 11 re-releases alone would explain, so the rebuild may have
+  picked up other edits made since the last `final_dataset.csv` (overrides, aliases).
 - **Critic score target:** the holdout median is higher than training (56.7 vs 49.2). Check drift by year and source, and the fan-driven releases (concerts, anime) with only IMDb scores. Options: rank scores within release year, require Metascore or Rotten Tomatoes, weight by `critical_score_count`, adjust IMDb by film age. Leave re-releases out of the target.
 
 ## Holdout

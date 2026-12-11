@@ -71,7 +71,7 @@ SCORE_HOLDOUT = False  # True only for the final run (see .kiro/steering/holdout
 # Fit weights (training.sample_weights): half_life_years None = every year counts the same, or e.g. 8
 # (a movie 8 years older than the latest one in the fit counts half); covid_weight scales 2020-2021
 # (1.0 = off, 0.0 = left out of fitting). Scores are never weighted.
-SAMPLE_WEIGHTS = {"half_life_years": None, "covid_weight": 1.0}
+SAMPLE_WEIGHTS = {"half_life_years": 8, "covid_weight": 1.0}  # chosen on CV ("training data: half-life 8y")
 CV_SPLITS = 5  # time-ordered folds; keep the same in critic_score_model.py for evaluate.py
 RANDOM_STATE = 42
 PARAM_GRIDS = {

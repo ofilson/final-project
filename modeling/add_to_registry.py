@@ -43,7 +43,7 @@ from features import FEATURE_COLUMNS, dataset_path  # noqa: E402
 from training import MODELS, NO_WEIGHTS, OUTPUT_DIR, RESULTS_DIR, describe_weights  # noqa: E402
 
 # --- Settings: edit these before a run ---------------------------------------
-RUN_NOTE = "simplify: reference (pinned grid, all-fold importances)"  # what changed in this run (required), for every row this run adds to modeling/results/
+RUN_NOTE = "simplify: reference (box office half-life 8y)"  # what changed in this run (required), for every row this run adds to modeling/results/
 IS_SAMPLE_RUN = False  # True: the sample data, nothing is added to modeling/results/
 BOX_OFFICE_MODEL = "hgb"  # "tree" (gen 1) or "hgb" (gen 2)
 CRITIC_SCORE_MODEL = "hgb"
@@ -60,8 +60,8 @@ CRITIC_SCORE_GRID = {"model__learning_rate": [0.03], "model__max_iter": [200], "
                      "model__min_samples_leaf": [40], "model__l2_regularization": [0.0]}
 # Fit weights (training.sample_weights), per model: half_life_years None = off, or e.g. 8 (a movie 8 years
 # older than the fit's latest counts half); covid_weight scales 2020-2021 (1.0 = off). Scores stay unweighted.
-BOX_OFFICE_WEIGHTS = {"half_life_years": None, "covid_weight": 1.0}
-CRITIC_SCORE_WEIGHTS = {"half_life_years": None, "covid_weight": 1.0}
+BOX_OFFICE_WEIGHTS = {"half_life_years": 8, "covid_weight": 1.0}  # chosen in "training data: half-life 8y"
+CRITIC_SCORE_WEIGHTS = {"half_life_years": None, "covid_weight": 1.0}  # every half-life raised CV RMSE
 CV_SPLITS = 5  # time-ordered folds, the same for both models
 ASSUMED_BUDGETS_IN_BASELINE = False  # evaluate.py: True counts median-filled budgets as real ones
 WATCH_COLUMNS = [f"{p}_{s}" for p in ["lead", "cast", "director", "writer", "producer", "composer", "cinematographer", "editor", "company"] for s in ["log_gross", "critic_score"]]  # inputs to always report (importance, encoding), e.g. the ones this run adds
@@ -70,17 +70,11 @@ TOP_IMPORTANCES = 8  # permutation importances in the summary, per model
 BOTTOM_IMPORTANCES = 20  # the lowest ones too (drop candidates), per model
 # The registry run the summary compares with (its RUN_NOTE, the latest row with that note and the same
 # models). None: the latest earlier row with the same models.
-COMPARE_TO = "gen 2: crew and company track records"
+COMPARE_TO = "training data: half-life 8y"
 # Several runs in one go: each dict changes some of the settings above for one run (the others stay as set),
 # run in order, with every summary printed together at the end. [] = one run with the settings above.
 # A COMPARE_TO may name an earlier run's RUN_NOTE in this list.
-REFERENCE_NOTE = "simplify: reference (pinned grid, all-fold importances, re-releases out of critic target)"
-RUNS = [
-    {"RUN_NOTE": REFERENCE_NOTE},
-    *[{"RUN_NOTE": f"training data: half-life {years}y", "COMPARE_TO": REFERENCE_NOTE,
-       "BOX_OFFICE_WEIGHTS": {"half_life_years": years, "covid_weight": 1.0},
-       "CRITIC_SCORE_WEIGHTS": {"half_life_years": years, "covid_weight": 1.0}} for years in [16, 8, 4]],
-]
+RUNS = []
 # ------------------------------------------------------------------------------
 
 SETTING_NAMES = ["RUN_NOTE", "IS_SAMPLE_RUN", "BOX_OFFICE_MODEL", "CRITIC_SCORE_MODEL", "EXCLUDE_COLUMNS",
