@@ -50,7 +50,7 @@ WEAK_COMPETITION = ["comp_releases_prev", "comp_releases_week", "comp_releases_n
                     "comp_budget_rank", "comp_same_genre", "comp_same_rating"]  # all comp_* but comp_budget_vs_top
 CREW = ["lead", "cast", "director", "writer", "producer", "composer", "cinematographer", "editor"]
 CREW_CRITIC_SCORES = [f"{p}_critic_score" for p in CREW]
-RUN_NOTE = "simplify: final inputs (critic top-3 cast)"  # what changed in this run (required), for every row this run adds to modeling/results/
+RUN_NOTE = "subgenre: dropped (both models)"  # what changed in this run (required), for every row this run adds to modeling/results/
 IS_SAMPLE_RUN = False  # True: the sample data, nothing is added to modeling/results/
 BOX_OFFICE_MODEL = "hgb"  # "tree" (gen 1) or "hgb" (gen 2)
 CRITIC_SCORE_MODEL = "hgb"
@@ -68,12 +68,12 @@ CRITIC_SCORE_EXCLUDE = [*WEAK_COMPETITION, *CREW_CRITIC_SCORES, "school_status",
                         "time_period_setting", "composer_log_gross", "franchise_log_gross", "cast_log_gross"]
 # None: the script's PARAM_GRIDS for the model. Or a grid of its own, e.g.
 # {"model__learning_rate": [0.01, 0.03], "model__max_iter": [500, 1000], ...}
-# The pinned settings of the simplification step (the best of "gen 2: crew and company track records"): one
-# fit per fold. None (below) = the scripts' PARAM_GRIDS, widened after the simplification step.
-PINNED_BOX_OFFICE_GRID = {"model__learning_rate": [0.03], "model__max_iter": [500], "model__max_leaf_nodes": [15],
+# Pinned settings, one fit per fold: the best of "grid: widened hgb grids (final inputs)". None (below) = the
+# scripts' PARAM_GRIDS (a full grid search).
+PINNED_BOX_OFFICE_GRID = {"model__learning_rate": [0.01], "model__max_iter": [1000], "model__max_leaf_nodes": [15],
                           "model__min_samples_leaf": [40], "model__l2_regularization": [1.0]}
-PINNED_CRITIC_SCORE_GRID = {"model__learning_rate": [0.03], "model__max_iter": [200], "model__max_leaf_nodes": [15],
-                            "model__min_samples_leaf": [40], "model__l2_regularization": [0.0]}
+PINNED_CRITIC_SCORE_GRID = {"model__learning_rate": [0.03], "model__max_iter": [400], "model__max_leaf_nodes": [15],
+                            "model__min_samples_leaf": [80], "model__l2_regularization": [0.0]}
 BOX_OFFICE_GRID = None
 CRITIC_SCORE_GRID = None
 # Fit weights (training.sample_weights), per model: half_life_years None = off, or e.g. 8 (a movie 8 years
@@ -88,16 +88,15 @@ TOP_IMPORTANCES = 8  # permutation importances in the summary, per model
 BOTTOM_IMPORTANCES = 20  # the lowest ones too (drop candidates), per model
 # The registry run the summary compares with (its RUN_NOTE, the latest row with that note and the same
 # models). None: the latest earlier row with the same models.
-COMPARE_TO = "simplify 3: round 2 passes combined"
+COMPARE_TO = "grid: widened hgb grids (final inputs)"
 # Several runs in one go: each dict changes some of the settings above for one run (the others stay as set),
 # run in order, with every summary printed together at the end. [] = one run with the settings above.
 # A COMPARE_TO may name an earlier run's RUN_NOTE in this list.
-# Run 1: the final inputs with the pinned settings, a reference for the grid (box office matches round 3's
-# run 1, critic score its run 3). Run 2: the same inputs with the widened grids (a full grid search, slower).
-GRID_NOTE = "grid: widened hgb grids (final inputs)"
+# Subgenre check: both models without subgenre, with the grid run's best settings pinned (so the grid run is
+# the reference: the same settings give the same scores). See modeling/check_subgenre.py.
 RUNS = [
-    {"RUN_NOTE": RUN_NOTE, "BOX_OFFICE_GRID": PINNED_BOX_OFFICE_GRID, "CRITIC_SCORE_GRID": PINNED_CRITIC_SCORE_GRID},
-    {"RUN_NOTE": GRID_NOTE, "COMPARE_TO": RUN_NOTE},
+    {"RUN_NOTE": RUN_NOTE, "BOX_OFFICE_GRID": PINNED_BOX_OFFICE_GRID, "CRITIC_SCORE_GRID": PINNED_CRITIC_SCORE_GRID,
+     "EXCLUDE_COLUMNS": EXCLUDE_COLUMNS + ["subgenre"]},
 ]
 # ------------------------------------------------------------------------------
 

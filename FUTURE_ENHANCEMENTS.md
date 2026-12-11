@@ -151,6 +151,16 @@ Compare each on CV only, one change at a time, and keep the two models' input li
   is only the report, neither model uses it now). `hgb` treats Unknown as missing, so the model partly learned what
   a blank subgenre means in older films. A training-only check: does a blank subgenre track the year, or the movie's
   size within a year?
+- **Widened grid (done):** box office CV RMSE 1.0739 -> 1.0659 (latest fold 1.1185 -> 1.1141), best learning rate
+  0.01, 1,000 iterations, 15 leaves, minimum leaf 40, L2 1.0; critic 21.852 -> 21.736 (22.798 -> 22.694), best
+  0.03, 400, 15, 80, L2 0.0; weekly points 1,215 -> 1,224 (gap +0.265 [0.214, 0.319]). Several bests are on the new
+  grid's edges again (box office learning rate and minimum leaf; critic iterations, leaves and minimum leaf), so
+  one more widening is due once the subgenre question is settled.
+- **Subgenre check (in progress):** `modeling/check_subgenre.py` (training outcomes only) shows the Unknown share
+  by year, what else is blank or different for those movies, how their gross compares within the same year and
+  known-budget band, and how much of the within-year variance the Unknown flag explains next to the subgenres
+  themselves. The runner drops `subgenre` from both models with the grid run's best settings pinned (so the grid
+  run is the reference).
 - **Drop what has no effect.** Step 3's importance lists (last fold only, so noisy) had these at or below 0: for box office `is_uk`, `is_performance`, `is_anime`, `genres`, `social_setting`, `geographical_setting`, `companies` and `source`; for critic score `is_franchise`, `is_event`, `is_anime`, `social_setting`, `geographical_setting`, `time_period_setting`, `num_languages` and `source`. `opened_limited` barely helps box office (+0.015 ± 0.011) but is the third input for critic score.
 - **Combine the rare category flags (done, dropped instead).** `is_re_release` (about 6 training movies), `is_event` (about 23) and `is_performance` (about 41) are fewer than the minimum leaf size (40), so a tree can never split on them. The combined `is_special_release` flag scored 0 in every fold too (round 1), so it was removed from `features.py` and all four flags are left out. The flags stay in the data for the budget rules and the critic score target.
 - **Gen 2 follow-ups.** Candidates from the gen 2 runs (importances are the latest fold only, so noisy):
