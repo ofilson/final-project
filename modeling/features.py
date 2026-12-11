@@ -190,7 +190,17 @@ TRACK_PRIOR_MOVIES = 10  # an average is pulled toward the all-movie one as if i
 TRACK_RECENT_YEARS = 3  # dist_movies_recent counts the movies of this many years before
 TRACK_YEARS_CAP = 10  # dist_years_active is at most this
 CRITIC_SCORE_GAP_WEEKS = 12  # critic scores count from movies booked this many weeks earlier (settled)
-TRACK_COLUMNS = ["dist_log_gross", "dist_critic_score", "dist_movies_recent", "dist_years_active"]
+# Column prefix -> (list column, extra columns). Every group gets <prefix>_log_gross and
+# <prefix>_critic_score; "activity" adds <prefix>_movies_recent and <prefix>_years_active,
+# "entries" adds <prefix>_entries (earlier movies of the item in the data).
+TRACK_GROUPS = {
+    "dist": ("distributors", ("activity",)),
+    "franchise": ("franchise", ("entries",)),
+}
+TRACK_COLUMNS = [f"{prefix}_{name}" for prefix, (_, extras) in TRACK_GROUPS.items()
+                 for name in ["log_gross", "critic_score",
+                              *(["movies_recent", "years_active"] if "activity" in extras else []),
+                              *(["entries"] if "entries" in extras else [])]]
 # Built by add_competition in load_dataset, from the other movies booked in the same and nearby weeks.
 COMPETITION_COLUMNS = [
     "comp_releases_prev",      # movies booked the week before
@@ -257,6 +267,9 @@ DERIVED_COLUMNS = {
     "dist_critic_score": "distributors' earlier critic score",
     "dist_movies_recent": f"distributor movies, prior {TRACK_RECENT_YEARS} yrs",
     "dist_years_active": f"yrs since distributor's 1st (<={TRACK_YEARS_CAP})",
+    "franchise_log_gross": "franchise's earlier log gross",
+    "franchise_critic_score": "franchise's earlier critic score",
+    "franchise_entries": "earlier franchise entries in data",
     "holiday": f"holiday in {WEEK}'s window (Wed before to Tue after), or none",
     "school_status": f"school break {WEEK} falls in (best guess), or in_school",
 }
@@ -354,11 +367,17 @@ def load_dataset(path: Path, report: bool = False) -> pd.DataFrame:
         print(f"Competition ({len(COMPETITION_COLUMNS)} comp_* columns): from the other movies booked in the same "
               f"week and the weeks either side, budgets, genre and rating only. {int(known.sum()):,} movies have a "
               f"known budget to rank; the first week has no week before, the last no week after (blank).")
-        blank = int(df[TRACK_COLUMNS[0]].isna().sum())
-        print(f"Track records ({', '.join(TRACK_COLUMNS)}): each distributor's earlier movies only (booking gross "
+        print(f"Track records ({', '.join(TRACK_GROUPS)}): each item's earlier movies only (booking gross "
               f"from earlier weeks, critic scores {CRITIC_SCORE_GAP_WEEKS}+ weeks earlier), decayed with a "
               f"{TRACK_HALF_LIFE_YEARS}-year half-life and pulled toward the all-movie average as if it had "
-              f"{TRACK_PRIOR_MOVIES} more movies. {blank:,} movies with only an {UNKNOWN} distributor are blank.")
+              f"{TRACK_PRIOR_MOVIES} more movies. Movies with a value:")
+        for prefix, (column, _) in TRACK_GROUPS.items():
+            print(f"  {prefix:10} from {column:14} {int(df[f'{prefix}_log_gross'].notna().sum()):>6,}")
+        if "franchise" in TRACK_GROUPS:
+            in_franchise = df["franchise"].map(bool)
+            first = int((in_franchise & (df["franchise_entries"] == 0)).sum())
+            print(f"  {first:,} of {int(in_franchise.sum()):,} franchise movies have no earlier entry in the data "
+                  f"(a first entry, or the earlier ones came out before 2000).")
         print("List columns read from JSON (movies with at least one item, average items per movie):")
         for name in JSON_LIST_COLUMNS:
             lengths = df[name].map(len)
@@ -475,6 +494,7 @@ def track_record(df: pd.DataFrame, items: pd.Series, values: pd.Series, usable: 
                   before (every movie, value or not)
         years     years since any of its items' first movie in the data, at most
                   TRACK_YEARS_CAP (the data starts in 2000, so everyone looks new then)
+        earlier   the most earlier movies (any earlier week) any of its items has in the data
     Only earlier movies count, so the values are the same in training and holdout."""
     days = (df[WEEK] - pd.Timestamp("2000-01-01")).dt.days.to_numpy(dtype=float)
     vals = values.to_numpy(dtype=float)
@@ -489,7 +509,7 @@ def track_record(df: pd.DataFrame, items: pd.Series, values: pd.Series, usable: 
     movie_prior = prior.reindex(days).to_numpy()
 
     average_sum, average_n = np.zeros(len(df)), np.zeros(len(df))
-    recent, years = np.full(len(df), np.nan), np.full(len(df), np.nan)
+    recent, years, before = np.full(len(df), np.nan), np.full(len(df), np.nan), np.full(len(df), np.nan)
     exploded = items.map(lambda names: [n for n in set(names) if n != UNKNOWN]).explode().dropna()
     for _, rows in exploded.groupby(exploded).groups.items():
         rows = df.index.get_indexer(rows)
@@ -506,24 +526,31 @@ def track_record(df: pd.DataFrame, items: pd.Series, values: pd.Series, usable: 
         first = np.where(earlier, age, 0).max(axis=1) / 365.25
         recent[rows] = np.fmax(recent[rows], count)
         years[rows] = np.fmax(years[rows], np.minimum(first, TRACK_YEARS_CAP))
+        before[rows] = np.fmax(before[rows], earlier.sum(axis=1).astype(float))
     with np.errstate(invalid="ignore", divide="ignore"):
         average = np.where(average_n > 0, average_sum / average_n, np.nan)
-    return pd.DataFrame({"average": average, "recent": recent, "years": years}, index=df.index)
+    return pd.DataFrame({"average": average, "recent": recent, "years": years, "earlier": before}, index=df.index)
 
 
 def add_track_records(df: pd.DataFrame) -> pd.DataFrame:
-    """TRACK_COLUMNS: the distributors' earlier booking weekends and critic scores (track_record).
+    """TRACK_COLUMNS: each TRACK_GROUPS group's earlier booking weekends and critic scores
+    (track_record), as <prefix>_log_gross and <prefix>_critic_score, plus its extras.
     Booking weekend gross: movies booked in earlier weeks (known days after their weekend).
     Critic score: reviewed movies (critical_score > 0) out of release, booked
     CRITIC_SCORE_GAP_WEEKS+ weeks earlier, so their scores have settled."""
     log_gross = np.log1p(df[TARGETS["booking_weekend"]].astype(float))
-    gross = track_record(df, df["distributors"], log_gross, pd.Series(True, index=df.index), gap_weeks=1)
     score = df[TARGETS["critic_score"]].astype(float)
     reviewed = (score > 0) & ~df["still_in_release"]
-    critic = track_record(df, df["distributors"], score, reviewed, gap_weeks=CRITIC_SCORE_GAP_WEEKS)
-    return pd.DataFrame({"dist_log_gross": gross["average"], "dist_critic_score": critic["average"],
-                         "dist_movies_recent": gross["recent"], "dist_years_active": gross["years"]},
-                        index=df.index)[TRACK_COLUMNS]
+    out = pd.DataFrame(index=df.index)
+    for prefix, (column, extras) in TRACK_GROUPS.items():
+        gross = track_record(df, df[column], log_gross, pd.Series(True, index=df.index), gap_weeks=1)
+        critic = track_record(df, df[column], score, reviewed, gap_weeks=CRITIC_SCORE_GAP_WEEKS)
+        out[f"{prefix}_log_gross"], out[f"{prefix}_critic_score"] = gross["average"], critic["average"]
+        if "activity" in extras:
+            out[f"{prefix}_movies_recent"], out[f"{prefix}_years_active"] = gross["recent"], gross["years"]
+        if "entries" in extras:  # 0 for a movie with no item (not in a franchise)
+            out[f"{prefix}_entries"] = gross["earlier"].fillna(0)
+    return out[TRACK_COLUMNS]
 
 
 def holdout_split(df: pd.DataFrame, is_sample: bool = False,
@@ -720,6 +747,7 @@ def describe_features(train_X: pd.DataFrame, holdout_X: pd.DataFrame) -> None:
             number = {"inflation_adjusted_production_budget": ",.0f",
                       "comp_prev_top_budget": ",.0f", "comp_budget_vs_top": ".2f",
                       "dist_log_gross": ".2f", "dist_critic_score": ".1f", "dist_years_active": ".1f",
+                      "franchise_log_gross": ".2f", "franchise_critic_score": ".1f",
                       "market_log_gross_52w": ".2f"}.get(name, ".0f")  # no comma in years
             values = f"{train_X[name].median():>13{number}} {holdout_X[name].median():>13{number}}"
             source += " (median)"
