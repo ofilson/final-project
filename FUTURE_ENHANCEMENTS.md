@@ -78,9 +78,12 @@ Compare each on CV only, one change at a time, and keep the two models' input li
   `cinematographer_log_gross` for box office (below 0), `lead_*`/`cast_*` (small; try the top 3 cast),
   `market_*` with and without `release_year`, `holiday` vs `school_status`.
 - **Critic score fold spread.** With the crew track records, critic CV RMSE rose (22.09 -> 22.36) and its fold std
-  doubled while its within-week ranking improved. Check each fold's RMSE on reviewed movies only
-  (`critic_score_hgb_cv_predictions.csv`, `actual > 0`): if that is flat, the cause is the unreviewed-as-0 target
-  (see Critic score target under Training data); if not, trim the crew critic columns.
+  doubled (folds 3-4 worse by 1-2 points) while its within-week ranking improved. Checked: on reviewed movies only
+  (`actual > 0`) the folds are 20.05, 19.36, 22.16, 21.53, 20.85 (all folds: 21.28, 20.45, 23.63, 23.35, 23.09), with
+  45, 49, 31, 44, 49 unreviewed movies. The 0s add 1-2 points to every fold, but folds 3-4 stay the worst and don't
+  have more unreviewed movies, so they don't explain the spread. Next: rerun without the crew critic columns
+  (`<group>_critic_score` for the crew groups) and compare the per-fold RMSE; also note the critic grid's best L2
+  moved from 1.0 to 0.0 in this run.
 - **Franchise hindsight check.** Look at the movies `franchise_known` treats as originals (load report, section 1)
   for real sequels the rule misses.
 - **Widen the `hgb` grids.** Every best setting in step 3 was on the edge of its grid (learning rate 0.03, 500 iterations, 15 leaves, minimum leaf 40, L2 1.0), so the best may lie outside. Do it after the inputs are simplified.
