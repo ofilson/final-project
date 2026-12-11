@@ -35,11 +35,11 @@ from features import FEATURE_COLUMNS, dataset_path  # noqa: E402
 from training import MODELS, OUTPUT_DIR, RESULTS_DIR  # noqa: E402
 
 # --- Settings: edit these before a run ---------------------------------------
-RUN_NOTE = "gen 2: competition"  # what changed in this run (required), for every row this run adds to modeling/results/
+RUN_NOTE = "gen 2: distributor track record, no distributors multi-hot"  # what changed in this run (required), for every row this run adds to modeling/results/
 IS_SAMPLE_RUN = False  # True: the sample data, nothing is added to modeling/results/
 BOX_OFFICE_MODEL = "hgb"  # "tree" (gen 1) or "hgb" (gen 2)
 CRITIC_SCORE_MODEL = "hgb"
-EXCLUDE_COLUMNS = []  # input columns (features.FEATURE_COLUMNS) left out of both models, e.g. ["release_year"]
+EXCLUDE_COLUMNS = ["distributors"]  # input columns (features.FEATURE_COLUMNS) left out of both models, e.g. ["release_year"]
 BOX_OFFICE_EXCLUDE = []  # left out of the box office model only (on top of EXCLUDE_COLUMNS)
 CRITIC_SCORE_EXCLUDE = []  # left out of the critic score model only
 # None: the script's PARAM_GRIDS for the model. Or a grid of its own, e.g.
@@ -48,9 +48,12 @@ BOX_OFFICE_GRID = None
 CRITIC_SCORE_GRID = None
 CV_SPLITS = 5  # time-ordered folds, the same for both models
 ASSUMED_BUDGETS_IN_BASELINE = False  # evaluate.py: True counts median-filled budgets as real ones
-WATCH_COLUMNS = ["comp_budget_rank", "comp_budget_vs_top", "comp_same_genre", "comp_releases_week"]  # inputs to always report (importance, encoding), e.g. the ones this run adds
+WATCH_COLUMNS = ["dist_log_gross", "dist_critic_score", "dist_movies_recent", "dist_years_active"]  # inputs to always report (importance, encoding), e.g. the ones this run adds
 PARALLEL = True  # run the two models at the same time (each still uses every core for its grid search)
 TOP_IMPORTANCES = 8  # permutation importances in the summary, per model
+# The registry run the summary compares with (its RUN_NOTE, the latest row with that note and the same
+# models). None: the latest earlier row with the same models.
+COMPARE_TO = "gen 2: competition"
 # ------------------------------------------------------------------------------
 
 REPO_DIR = Path(__file__).resolve().parent.parent
@@ -233,6 +236,8 @@ def new_and_previous(table: pd.DataFrame, rows_before: int, keep) -> tuple:
     added = added[added.apply(keep, axis=1)]
     earlier = table.iloc[:rows_before]
     earlier = earlier[earlier.apply(keep, axis=1)]
+    if COMPARE_TO is not None:
+        earlier = earlier[earlier.get("note", pd.Series(dtype=str)) == COMPARE_TO]
     return (added.iloc[-1] if len(added) else None), (earlier.iloc[-1] if len(earlier) else None)
 
 
@@ -295,6 +300,8 @@ def model_summary(job: Job, new, old) -> list[str]:
 def summary(jobs: dict[str, Job], rows_before: dict[str, int]) -> None:
     print("\n=== Summary (paste this back) " + "=" * 48)
     print(f'Run: "{RUN_NOTE}"' + (" (sample data, nothing added to the registry)" if IS_SAMPLE_RUN else ""))
+    if not IS_SAMPLE_RUN:
+        print("'was' = " + (f'the run "{COMPARE_TO}"' if COMPARE_TO else "the latest earlier run with the same models"))
     scores = registry("cv_scores.csv")
     for name in MODEL_JOBS:
         job = jobs[name]
@@ -359,6 +366,10 @@ def check_settings() -> None:
     unknown = [c for c in WATCH_COLUMNS if c not in FEATURE_COLUMNS]
     if unknown:
         problems.append(f"WATCH_COLUMNS has unknown column(s) {', '.join(unknown)}")
+    if COMPARE_TO is not None and not IS_SAMPLE_RUN:
+        notes = set(registry("cv_scores.csv").get("note", pd.Series(dtype=str)))
+        if COMPARE_TO not in notes:
+            problems.append(f"COMPARE_TO {COMPARE_TO!r} isn't a RUN_NOTE in cv_scores.csv")
     if not dataset_path(IS_SAMPLE_RUN).exists():
         problems.append(f"{dataset_path(IS_SAMPLE_RUN)} not found")
     if problems:
