@@ -94,6 +94,9 @@ Notes on the steps:
   rating, source, creative type, production method, language, franchise, budget band, opening, distributor and
   special release (accuracy, top grosser and top critic hit rates, picks), and by booking year, season, holiday
   and week size (points per week). `EVALUATE_ON` as in step 8; writes `modeling/output/slices_<EVALUATE_ON>.csv`.
+- `modeling/thresholds.py` (after step 8's model runs) finds confidence thresholds for booker recommendations:
+  how often each pick is right by how clearly it leads the week (predicted gross ratio, critic score points),
+  suggested high/medium/low tiers chosen on CV, and (`CHECK_ON_HOLDOUT`) the same tiers on the holdout.
 - `data/prep/review_data.py` checks `final_dataset.csv` for blanks by year, movie category candidates
   (re-releases, concerts, events) and budgets that may be wrong. It only looks at inputs, never outcomes.
 - `data/prep/check_budgets_wikidata.py` compares TMDB budgets of non-English films with Wikidata's
