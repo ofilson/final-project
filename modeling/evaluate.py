@@ -48,8 +48,12 @@ Points per week (0 to 2 for each side):
 
 Reported:
     Points        total over all weeks, and how often each goal was hit.
-    Random        the expected points of booking 2 movies at random (the floor).
+    Random        the expected points of booking 2 movies at random (the floor),
+                  and per goal the expected share of weeks 2 random movies
+                  include the top one (random_top_gross, random_top_critic;
+                  one_pick_random for a single random movie).
                   The ceiling is 2 points a week.
+    Mean points   points / weeks for each side (*_mean_points).
     Skill         (points - random) / (ceiling - random): 0 = random, 1 = perfect.
     Wins          weeks the model scored more / the same / fewer points.
     Mean gap      model minus baseline points per week, with a bootstrap 95%
@@ -207,12 +211,14 @@ def evaluate_weeks(movies: pd.DataFrame) -> pd.DataFrame:
         for goal, target in GOALS.items():
             if goal == "critic_score" and not row["critic_score_counted"]:
                 row["top_critic_score"] = ""
+                row["random_critic_score_hit"] = 0.0
                 for side in SIDES:
                     row[f"{side}_critic_score_hit"] = 0
                 continue
             tops = set(week.index[week[target] == week[target].max()])
             row[f"top_{goal}"] = " | ".join(names[sorted(tops)])
-            row["random_points"] += random_hit_chance(len(week), len(tops))
+            row[f"random_{goal}_hit"] = random_hit_chance(len(week), len(tops))
+            row["random_points"] += row[f"random_{goal}_hit"]
             for side in SIDES:
                 row[f"{side}_{goal}_hit"] = int(bool(tops & set(picks[side])))
             if goal == "box_office":
@@ -235,7 +241,11 @@ def report(weeks: pd.DataFrame, rng: np.random.Generator) -> dict:
     n = len(weeks)
     counted = weeks["critic_score_counted"]
     ceiling, random = n + int(counted.sum()), weeks["random_points"].sum()
-    summary = {"weeks": n, "critic_weeks": int(counted.sum()), "random_points": round(random, 1)}
+    random_gross = weeks["random_box_office_hit"].mean()
+    random_critic = weeks.loc[counted, "random_critic_score_hit"].mean() if counted.any() else float("nan")
+    summary = {"weeks": n, "critic_weeks": int(counted.sum()), "random_points": round(random, 1),
+               "random_mean_points": round(random / n, 3), "random_top_gross": round(random_gross, 3),
+               "random_top_critic": round(random_critic, 3)}
 
     heading("3. Points")
     print("1 point a week for booking the top booking weekend gross, 1 for the top critic score (a movie that is "
@@ -247,14 +257,19 @@ def report(weeks: pd.DataFrame, rng: np.random.Generator) -> dict:
     for side in SIDES:
         points = weeks[f"{side}_points"].sum()
         skill = (points - random) / (ceiling - random)
-        summary.update({f"{side}_points": int(points), f"{side}_skill": round(skill, 3),
+        summary.update({f"{side}_points": int(points), f"{side}_mean_points": round(points / n, 3),
+                        f"{side}_skill": round(skill, 3),
                         f"{side}_top_gross": round(weeks[f"{side}_box_office_hit"].mean(), 3),
                         f"{side}_top_critic": round(weeks.loc[counted, f"{side}_critic_score_hit"].mean(), 3)})
         critic = f"{weeks.loc[counted, f'{side}_critic_score_hit'].mean():>11.0%}" if counted.any() else f"{'-':>11}"
         print(f"  {side:10} {points:>8} {ceiling:>4} {weeks[f'{side}_box_office_hit'].mean():>12.0%} "
               f"{critic} {skill:>7.2f}")
-    print(f"  {'random':10} {random:>8.1f} {ceiling:>4} {'':>12} {'':>11} {0:>7.2f}")
-    print("top gross / top critic: share of weeks that side booked the week's top movie.")
+    critic = f"{random_critic:>11.0%}" if counted.any() else f"{'-':>11}"
+    print(f"  {'random':10} {random:>8.1f} {ceiling:>4} {random_gross:>12.0%} {critic} {0:>7.2f}")
+    print("top gross / top critic: share of weeks that side booked the week's top movie (random: the expected share")
+    print(f"for {PICKS} movies drawn at random).")
+    print(f"Mean points per week: model {summary['model_points'] / n:.2f}, baseline "
+          f"{summary['baseline_points'] / n:.2f}, random {random / n:.2f}.")
     print("skill: (points - random) / (ceiling - random); 0 = random, 1 = both top movies every week.")
     both = counted & (weeks["top_box_office"] == weeks["top_critic_score"])
     print(f"In {int(both.sum())} of {int(counted.sum())} weeks the top booking weekend was also the top critic score.")
@@ -280,7 +295,8 @@ def report(weeks: pd.DataFrame, rng: np.random.Generator) -> dict:
     print("The baseline's two picks are both big movies, so it gets two shots at the top opener; the model aims")
     print("one pick at it. Here each side books a single movie: the model's box office pick vs the biggest budget.")
     model_hits, budget_hits = weeks["one_pick_model_hit"], weeks["one_pick_budget_hit"]
-    summary.update({"one_pick_model": round(model_hits.mean(), 3), "one_pick_budget": round(budget_hits.mean(), 3)})
+    summary.update({"one_pick_model": round(model_hits.mean(), 3), "one_pick_budget": round(budget_hits.mean(), 3),
+                    "one_pick_random": round(weeks["one_pick_random"].mean(), 3)})
     print(f"\n  {'':16} {'top movie booked':>18}")
     print(f"  {'model':16} {model_hits.mean():>18.0%}")
     print(f"  {'biggest budget':16} {budget_hits.mean():>18.0%}")
@@ -303,6 +319,7 @@ def pool_row(weeks: pd.DataFrame, rng: np.random.Generator) -> dict:
         "baseline_skill": (weeks["baseline_points"].sum() - random) / (ceiling - random),
         "mean_gap": gaps.mean(), "gap_low": low, "gap_high": high,
         "one_pick_model": weeks["one_pick_model_hit"].mean(), "one_pick_budget": weeks["one_pick_budget_hit"].mean(),
+        "one_pick_random": weeks["one_pick_random"].mean(),
     }
 
 
