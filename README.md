@@ -8,6 +8,44 @@ those picks with simply booking the 2 biggest budgets.
 Data covers new releases on The Numbers' weekend charts from 2000 on, with ratings from OMDb
 (IMDb, Metascore, Rotten Tomatoes) and details, cast and crew from TMDB.
 
+## How to reproduce the main results
+
+The report's results need only `data/final_dataset.csv`. It is not committed (see `.gitignore`), so either
+put the copy submitted with the report at that path, or rebuild it with steps 1-6 of the pipeline below
+(API keys needed; OMDb's free tier makes step 2 take several days).
+
+1. **Environment.** `docker compose run --rm app` (Python 3.12, the pinned `requirements.txt`), or
+   `pip install -r requirements.txt` in a Python 3.12 environment. Run everything from the repo root.
+2. **Train both models and score the holdout.** In `modeling/box_office_model.py` and
+   `modeling/critic_score_model.py` set `SCORE_HOLDOUT = True`, then run:
+   ```bash
+   python modeling/box_office_model.py
+   python modeling/critic_score_model.py
+   ```
+   Each runs a grid search with 5 time-ordered folds on the movies booked before 2024-01-01, refits on
+   all of them and scores the holdout (2024-01-01 on). Expected: box office CV RMSE (log) 1.1996, holdout
+   1.001; critic score CV RMSE 21.81, holdout 26.57.
+3. **Compare with the budget baseline on the holdout (report Table 1).** In `modeling/evaluate.py` set
+   `EVALUATE_ON = "holdout"`, then run `python modeling/evaluate.py`. Expected over 134 weeks: model 182
+   points, baseline (the 2 biggest budgets) 156, random 112.3; mean gap +0.19 points a week, 95% interval
+   +0.07 to +0.31; top critic score booked 66% vs 37%, top grosser 75% vs 83% (2 picks) and 69% vs 59%
+   (1 pick each). With `EVALUATE_ON = "cv"` (the default) it scores the cross-validation weeks instead:
+   1,222 vs 991 points over 879 weeks.
+4. **Slices (report Tables 2-3).** `python modeling/slices.py` (cross-validation weeks by default).
+5. **Recommendation confidence tiers.** `python modeling/thresholds.py`, with `CHECK_ON_HOLDOUT = True`
+   to check the tiers on the holdout.
+
+The committed results to compare against are in `modeling/results/`: `cv_scores.csv` (rows
+`mk2 final: holdout`) and `weekly_picks.csv` (rows `grid 2: widened again (no subgenre)` for CV and
+`mk2 final: holdout (random rates)` for the holdout). Real-data runs append rows to these files; `git
+restore modeling/results/` undoes that. Console output and predictions go to `modeling/output/` (not
+committed). To check that the code runs without the real data, set `IS_SAMPLE_RUN = True` in the scripts
+above: they then use the small committed `data/sample_data/sample_final_dataset.csv` (the numbers won't
+match the report).
+
+How the choices behind these models were made (every run, what was kept or dropped, and why) is in
+`FUTURE_ENHANCEMENTS.md`.
+
 ## Setup
 
 Everything runs in a Docker container (Python 3.12):
